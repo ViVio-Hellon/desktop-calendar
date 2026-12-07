@@ -1,0 +1,34 @@
+"""窓位置の補正。標準ライブラリのみ・UI非依存。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .settings import MIN_HEIGHT, MIN_WIDTH
+
+TITLE_STRIP = 30
+MARGIN = 16
+
+
+@dataclass(frozen=True)
+class Rect:
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+
+def _intersects(a: Rect, b: Rect) -> bool:
+    return (min(a.right, b.right) > max(a.left, b.left)
+            and min(a.bottom, b.bottom) > max(a.top, b.top))
+
+
+def place_window(x: int | None, y: int | None, w: int, h: int,
+                 monitors: list[Rect], work_area: Rect) -> tuple[int, int, int, int]:
+    """保存位置が画面外なら主モニター右上（作業領域内）へ。サイズは作業領域に収める。"""
+    w = max(min(w, work_area.right - work_area.left), MIN_WIDTH)
+    h = max(min(h, work_area.bottom - work_area.top), MIN_HEIGHT)
+    if x is not None and y is not None:
+        strip = Rect(x, y, x + w, y + TITLE_STRIP)
+        if any(_intersects(strip, m) for m in monitors):
+            return (x, y, w, h)
+    return (work_area.right - w - MARGIN, work_area.top + MARGIN, w, h)
