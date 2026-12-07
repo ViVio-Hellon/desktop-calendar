@@ -1,0 +1,113 @@
+import unittest
+from datetime import date
+
+from tests.ui_support import make_root
+from desktop_calendar.ui.calendar_view import CalendarView
+from desktop_calendar.ui.day_panel import DayPanel
+
+
+class CalendarViewTests(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.picked, self.activated = [], []
+        self.v = CalendarView(self.root, on_shift=lambda d: None, on_today=lambda: None,
+                              on_select=self.picked.append, on_activate=self.activated.append)
+        self.v.pack(fill="both", expand=True)
+        self.root.geometry("260x300")
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def _show(self, y=2026, m=12, today=date(2026, 12, 7)):
+        self.v.show(y, m, selected=date(2026, 12, 7), today=today,
+                    marked={date(2026, 12, 7)}, holidays={})
+        self.root.update()
+
+    def test_calendar_click_selects_date(self):
+        self._show()
+        x, y = self.v.cell_center(date(2026, 12, 18))
+        self.v.canvas.event_generate("<Button-1>", x=x, y=y)
+        self.root.update()
+        self.assertEqual(self.picked, [date(2026, 12, 18)])
+
+    def test_other_month_cell_is_clickable(self):
+        self._show()
+        x, y = self.v.cell_center(date(2026, 11, 29))
+        self.v.canvas.event_generate("<Button-1>", x=x, y=y)
+        self.root.update()
+        self.assertEqual(self.picked, [date(2026, 11, 29)])
+
+    def test_nav_disabled_at_range_edge(self):
+        self._show(2100, 12)
+        self.assertTrue(self.v.next_btn.instate(["disabled"]))
+        self.assertFalse(self.v.prev_btn.instate(["disabled"]))
+        self._show(2000, 1)
+        self.assertTrue(self.v.prev_btn.instate(["disabled"]))
+
+    def test_today_in_other_month_not_highlighted(self):
+        self._show(today=date(2027, 1, 1))
+        self.assertEqual(self.v.canvas.find_withtag("today"), ())
+        self._show()
+        self.assertNotEqual(self.v.canvas.find_withtag("today"), ())
+
+    def test_double_click_activates(self):
+        self._show()
+        x, y = self.v.cell_center(date(2026, 12, 10))
+        for ev in ("<Button-1>", "<ButtonRelease-1>", "<Button-1>", "<ButtonRelease-1>"):
+            self.v.canvas.event_generate(ev, x=x, y=y)
+        self.root.update()
+        self.assertEqual(self.activated, [date(2026, 12, 10)])
+
+    def test_cells_follow_resize(self):
+        self._show()
+        x0, y0 = self.v.cell_center(date(2026, 12, 31))
+        self.root.geometry("400x500")
+        self.root.update()
+        x1, y1 = self.v.cell_center(date(2026, 12, 31))
+        self.assertGreater(x1, x0)
+        self.assertGreater(y1, y0)
+
+
+class DayPanelTests(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.edited, self.deleted, self.added = [], [], []
+        self.p = DayPanel(self.root, on_add=lambda: self.added.append(1),
+                          on_edit=self.edited.append, on_delete=self.deleted.append)
+        self.p.pack(fill="both", expand=True)
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def test_panel_heading_and_rows(self):
+        self.p.show(date(2027, 1, 1), "元日", [(5, None, "初詣"), (3, "09:00", "年始挨拶")])
+        self.assertEqual(self.p.heading_text(), "1月1日（金）元日")
+        self.assertEqual(self.p.row_ids(), [5, 3])
+
+    def test_panel_empty_shows_placeholder(self):
+        self.p.show(date(2026, 12, 7), "", [])
+        self.root.update()
+        self.assertEqual(self.p.row_ids(), [])
+        self.assertIn("予定はありません", self.p.empty_label["text"])
+        self.assertTrue(self.p.empty_label.winfo_ismapped())
+
+    def test_panel_keys(self):
+        self.p.show(date(2026, 12, 7), "", [(5, None, "a"), (3, "09:00", "b")])
+        self.root.update()
+        self.p.tree.focus_force()
+        self.root.update()
+        self.p.tree.selection_set("3")
+        self.assertEqual(self.p.selected_id(), 3)
+        self.p.tree.event_generate("<Return>")
+        self.p.tree.event_generate("<Delete>")
+        self.root.update()
+        self.assertEqual(self.edited, [3])
+        self.assertEqual(self.deleted, [3])
+
+    def test_add_button(self):
+        self.p.add_btn.invoke()
+        self.assertEqual(self.added, [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

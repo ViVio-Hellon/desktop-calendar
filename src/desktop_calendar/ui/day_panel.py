@@ -1,0 +1,87 @@
+"""選択日の予定パネル: 見出し ＋ ＋追加 ＋ 予定行（Treeview）/ 空表示。"""
+from __future__ import annotations
+
+import tkinter as tk
+from datetime import date
+from tkinter import ttk
+from typing import Callable
+
+from desktop_calendar.core.formatting import panel_heading, time_label
+from desktop_calendar.ui import theme
+
+EMPTY_TEXT = "（予定はありません）"
+
+
+class DayPanel(tk.Frame):
+    def __init__(self, master, *, on_add: Callable[[], None],
+                 on_edit: Callable[[int], None], on_delete: Callable[[int], None]):
+        super().__init__(master, bg=theme.BG)
+        self._on_edit = on_edit
+        self._on_delete = on_delete
+        fonts = theme.fonts(self)
+
+        head = tk.Frame(self, bg=theme.BG)
+        head.pack(fill="x", padx=6, pady=(4, 2))
+        self.heading = tk.Label(head, bg=theme.BG, fg=theme.INK, font=fonts["day_bold"], anchor="w")
+        self.heading.pack(side="left", fill="x", expand=True)
+        self.add_btn = ttk.Button(head, text="＋ 追加", command=on_add)
+        self.add_btn.pack(side="right")
+
+        self.body = tk.Frame(self, bg=theme.BG)
+        self.body.pack(fill="both", expand=True, padx=6, pady=(0, 4))
+        style = ttk.Style(self)
+        style.configure("Day.Treeview", font=fonts["day"], rowheight=22, background=theme.BG,
+                        fieldbackground=theme.BG, foreground=theme.INK, borderwidth=0)
+        self.tree = ttk.Treeview(self.body, show="", columns=("time", "title"),
+                                 selectmode="browse", height=3, style="Day.Treeview")
+        self.tree.column("time", width=48, stretch=False, anchor="w")
+        self.tree.column("title", width=120, stretch=True, anchor="w")
+        self.empty_label = tk.Label(self.body, text=EMPTY_TEXT, bg=theme.BG, fg=theme.OTHER_INK,
+                                    font=fonts["day"], anchor="w")
+
+        self.tree.bind("<Double-1>", lambda e: self._edit())
+        self.tree.bind("<Return>", lambda e: self._edit())
+        self.tree.bind("<Delete>", lambda e: self._delete())
+        self.tree.bind("<Button-3>", self._popup)
+        self.menu = tk.Menu(self, tearoff=0)
+        self.menu.add_command(label="編集", command=self._edit)
+        self.menu.add_command(label="削除", command=self._delete)
+
+    def show(self, d: date, holiday: str, rows: list[tuple[int, str | None, str]]) -> None:
+        self.heading.configure(text=panel_heading(d, holiday))
+        self.tree.delete(*self.tree.get_children())
+        if not rows:
+            self.tree.pack_forget()
+            self.empty_label.pack(fill="x", pady=4)
+            return
+        self.empty_label.pack_forget()
+        self.tree.pack(fill="both", expand=True)
+        for rid, start, title in rows:
+            self.tree.insert("", "end", iid=str(rid), values=(time_label(start), title))
+
+    def heading_text(self) -> str:
+        return self.heading.cget("text")
+
+    def row_ids(self) -> list[int]:
+        return [int(i) for i in self.tree.get_children()]
+
+    def selected_id(self) -> int | None:
+        sel = self.tree.selection()
+        return int(sel[0]) if sel else None
+
+    def _edit(self) -> None:
+        rid = self.selected_id()
+        if rid is not None:
+            self._on_edit(rid)
+
+    def _delete(self) -> None:
+        rid = self.selected_id()
+        if rid is not None:
+            self._on_delete(rid)
+
+    def _popup(self, e) -> None:
+        row = self.tree.identify_row(e.y)
+        if not row:
+            return
+        self.tree.selection_set(row)
+        self.menu.tk_popup(e.x_root, e.y_root)
