@@ -9,7 +9,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from desktop_calendar.core.database import (
-    SCHEMA_VERSION, DatabaseError, connect, quarantine)
+    SCHEMA_VERSION, DatabaseCorrupt, DatabaseError, DatabaseUnavailable, connect, quarantine)
 from desktop_calendar.core.repository import EventRepository
 from desktop_calendar.core.validation import ValidationError
 
@@ -106,17 +106,50 @@ class DatabaseTest(unittest.TestCase):
             conn.close()
 
     def test_garbage_file(self):
-        self.db.write_bytes(os.urandom(4096))
-        with self.assertRaises(DatabaseError):
+        data = os.urandom(4096)
+        self.db.write_bytes(data)
+        with self.assertRaises(DatabaseCorrupt):
             connect(self.db)
+        self.assertEqual(self.db.read_bytes(), data)
 
     def test_newer_schema_is_rejected(self):
         c = sqlite3.connect(self.db)
         c.execute("PRAGMA user_version = 99")
         c.commit()
         c.close()
-        with self.assertRaises(DatabaseError):
+        with self.assertRaises(DatabaseUnavailable):
             connect(self.db)
+
+    def test_foreign_db_untouched(self):
+        c = sqlite3.connect(self.db)
+        c.execute("CREATE TABLE other (a)")
+        c.commit()
+        c.close()
+        data = self.db.read_bytes()
+        with self.assertRaises(DatabaseCorrupt):
+            connect(self.db)
+        self.assertEqual(self.db.read_bytes(), data)
+
+    def test_version1_without_events(self):
+        c = sqlite3.connect(self.db)
+        c.execute("PRAGMA user_version = 1")
+        c.commit()
+        c.close()
+        with self.assertRaises(DatabaseCorrupt):
+            connect(self.db)
+
+    def test_wrong_columns(self):
+        c = sqlite3.connect(self.db)
+        c.execute("CREATE TABLE events (id, title)")
+        c.execute("PRAGMA user_version = 1")
+        c.commit()
+        c.close()
+        with self.assertRaises(DatabaseCorrupt):
+            connect(self.db)
+
+    def test_error_classes(self):
+        self.assertTrue(issubclass(DatabaseCorrupt, DatabaseError))
+        self.assertTrue(issubclass(DatabaseUnavailable, DatabaseError))
 
     def test_quarantine(self):
         self.db.write_bytes(b"x")

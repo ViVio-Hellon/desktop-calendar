@@ -45,6 +45,16 @@ class ValidationTest(unittest.TestCase):
         r = validate_event("a", "2026/12/7", "9:00", " メモ ")
         self.assertEqual(r, ("a", date(2026, 12, 7), "09:00", " メモ "))
 
+    def test_datetime_normalized_and_types(self):
+        from datetime import datetime
+        r = validate_event("a", datetime(2026, 12, 7, 10, 0), None, "")
+        self.assertEqual(r[1], date(2026, 12, 7))
+        self.assertIs(type(r[1]), date)
+        self.assertInvalid("title", "予定名を入力してください",
+                           validate_event, None, date(2026, 12, 7), None, "")
+        self.assertInvalid("memo", "メモは1000文字以内にしてください",
+                           validate_event, "a", date(2026, 12, 7), None, None)
+
 
 if __name__ == "__main__":
     unittest.main()

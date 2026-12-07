@@ -25,30 +25,54 @@ class DatabaseError(Exception):
     """DB が開けない・壊れている・新しい版である。"""
 
 
+class DatabaseCorrupt(DatabaseError):
+    """壊れている・SQLite DB でない・想定外の構造（隔離の対象）。"""
+
+
+class DatabaseUnavailable(DatabaseError):
+    """ロック・開けない・権限・新しい版のデータ（隔離してはいけない）。"""
+
+
+_COLUMNS = ["id", "title", "event_date", "start_time", "memo", "created_at", "updated_at"]
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     conn = None
     try:
         conn = sqlite3.connect(db_path)
         result = conn.execute("PRAGMA quick_check").fetchone()
         if not result or result[0] != "ok":
-            raise DatabaseError(f"quick_check failed: {result}")
+            raise DatabaseCorrupt(f"quick_check failed: {result}")
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
-            raise DatabaseError(f"database schema {version} is newer than {SCHEMA_VERSION}")
-        has_table = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
-        if version == 0 and not has_table:
-            conn.executescript(_SCHEMA + f"PRAGMA user_version = {SCHEMA_VERSION};")
-            conn.commit()
+            raise DatabaseUnavailable(
+                f"database schema {version} is newer than {SCHEMA_VERSION}")
+        empty = conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0] == 0
+        if empty and version == 0:
+            try:
+                conn.executescript(
+                    "BEGIN;" + _SCHEMA + f"PRAGMA user_version = {SCHEMA_VERSION};COMMIT;")
+            except sqlite3.Error:
+                if conn.in_transaction:
+                    conn.rollback()
+                raise
+        else:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(events)")]
+            if version != SCHEMA_VERSION or cols != _COLUMNS:
+                raise DatabaseCorrupt("unexpected database structure")
         return conn
     except DatabaseError:
         if conn is not None:
             conn.close()
         raise
+    except sqlite3.OperationalError as exc:
+        if conn is not None:
+            conn.close()
+        raise DatabaseUnavailable(str(exc)) from exc
     except sqlite3.DatabaseError as exc:
         if conn is not None:
             conn.close()
-        raise DatabaseError(str(exc)) from exc
+        raise DatabaseCorrupt(str(exc)) from exc
 
 
 def quarantine(db_path: Path, now: datetime) -> Path:
