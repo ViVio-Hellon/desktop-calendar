@@ -45,6 +45,7 @@ class AppServices:
     tray_available: bool = False
     monitors: Callable[[], tuple[list[Rect], Rect]] | None = None
     tray_checks: Callable[[bool, bool], None] | None = None
+    bring_to_front: Callable[[tk.Tk], None] | None = None
 
 
 class CalendarApp:
@@ -185,9 +186,19 @@ class CalendarApp:
     def show_window(self) -> None:
         self.root.deiconify()
         self.root.lift()
+        self._bring_to_front()
         if not self.settings.visible:
             self.settings.visible = True
             self.save_settings()
+
+    def _bring_to_front(self) -> None:
+        """Windows では lift だけでは他アプリの後ろに残るため、前面化を頼む（失敗はログのみ）。"""
+        if self.services.bring_to_front is None:
+            return
+        try:
+            self.services.bring_to_front(self.root)
+        except Exception:
+            log.exception("bring_to_front failed")
 
     def hide_window(self) -> None:
         self._capture_geometry()

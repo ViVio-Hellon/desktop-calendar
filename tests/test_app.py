@@ -416,6 +416,33 @@ class WindowTests(AppTestBase):
         app.handle_command("bogus")
         self.assertEqual(self.notes, [])
 
+    def test_show_window_brings_to_front_after_deiconify(self):
+        app = self.make_app(tray=True)
+        app.hide_window()
+        fronted = []
+        app.services.bring_to_front = lambda root: fronted.append((root, root.state()))
+        app.handle_command("show")
+        self.assertEqual(fronted, [(self.root, "normal")])
+        app.handle_command("show")  # 表示中でも前面に出し直す
+        self.assertEqual(len(fronted), 2)
+
+    def test_bring_to_front_failure_is_logged_not_raised(self):
+        app = self.make_app(tray=True)
+        app.hide_window()
+
+        def fail(root):
+            raise OSError("SetForegroundWindow")
+
+        app.services.bring_to_front = fail
+        with self.assertLogs("desktop_calendar.app", "ERROR"):
+            app.show_window()
+        self.assertEqual(self.root.state(), "normal")
+        self.assertIs(app.settings.visible, True)
+
+    def test_bring_to_front_defaults_to_none(self):
+        services = AppServices(paths=self.paths, autostart=self.autostart)
+        self.assertIsNone(services.bring_to_front)
+
 
 class TrayCommandTests(AppTestBase):
     def test_tray_checks_at_startup(self):
