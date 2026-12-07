@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta
@@ -5,7 +6,10 @@ from pathlib import Path
 
 from desktop_calendar.core.backup import (
     BACKUP_KEEP, create_backup, daily_backup, list_backups, restore_backup)
-from desktop_calendar.core.database import DatabaseError, connect
+from unittest import mock
+
+from desktop_calendar.core import backup as backup_mod
+from desktop_calendar.core.database import DatabaseCorrupt, DatabaseError, connect
 from desktop_calendar.core.repository import EventRepository
 
 D = date(2026, 12, 7)
@@ -76,3 +80,67 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(self.db.read_bytes(), before)
         self.assertEqual(bad.read_bytes(), b"garbage" * 100)
         self.assertEqual(list(self.bdir.glob("before_restore_*")), [])
+
+    def test_restore_rejects_empty_backup(self):
+        self.bdir.mkdir()
+        bad = self.bdir / "calendar_20260101_000000.db"
+        bad.write_bytes(b"")
+        self.conn.close()
+        before = self.db.read_bytes()
+        with self.assertRaises(DatabaseCorrupt):
+            restore_backup(bad, self.db, self.bdir, self.t0)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(bad.read_bytes(), b"")
+
+    def test_restore_rejects_empty_schema_backup(self):
+        import sqlite3
+        self.bdir.mkdir()
+        bad = self.bdir / "calendar_20260101_000000.db"
+        sqlite3.connect(bad).close()
+        self.conn.close()
+        with self.assertRaises(DatabaseCorrupt):
+            restore_backup(bad, self.db, self.bdir, self.t0)
+
+    def test_failed_backup_leaves_no_calendar_file(self):
+        class Boom:
+            def backup(self, dest):
+                raise RuntimeError("boom")
+        with self.assertRaises(RuntimeError):
+            create_backup(Boom(), self.bdir, self.t0)
+        self.assertEqual(list(self.bdir.glob("calendar_*.db")), [])
+        self.assertEqual(list(self.bdir.iterdir()), [])
+
+    def test_partial_before_restore_removed_on_copy_failure(self):
+        bk = create_backup(self.conn, self.bdir, self.t0)
+        self.conn.close()
+
+        def bad_copy(src, dst, *a, **k):
+            Path(dst).write_bytes(b"part")
+            raise OSError("disk full")
+        real = backup_mod.shutil.copy2
+        calls = []
+
+        def fake(src, dst, *a, **k):
+            calls.append(dst)
+            if Path(dst).name.startswith("before_restore"):
+                return bad_copy(src, dst)
+            return real(src, dst, *a, **k)
+        with mock.patch.object(backup_mod.shutil, "copy2", fake):
+            with self.assertRaises(OSError):
+                restore_backup(bk, self.db, self.bdir, self.t0)
+        self.assertEqual(list(self.bdir.glob("before_restore_*")), [])
+
+    def test_rotate_unlink_failure_does_not_fail_backup(self):
+        for i in range(7):
+            create_backup(self.conn, self.bdir, self.t0 + timedelta(days=i))
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("x")):
+            with self.assertLogs(backup_mod.__name__, "WARNING"):
+                p = create_backup(self.conn, self.bdir, self.t0 + timedelta(days=9))
+        self.assertTrue(p.exists())
+
+    def test_rotate_never_deletes_just_created(self):
+        for i in range(7):
+            create_backup(self.conn, self.bdir, self.t0 + timedelta(days=i))
+        old = self.t0 - timedelta(days=30)  # 最古の日時で作成
+        p = create_backup(self.conn, self.bdir, old)
+        self.assertTrue(p.exists())

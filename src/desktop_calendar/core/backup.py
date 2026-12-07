@@ -1,6 +1,7 @@
 """バックアップの作成・世代管理・復元。"""
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -10,7 +11,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from desktop_calendar.core.database import connect
+from desktop_calendar.core.database import (
+    DatabaseCorrupt, connect)
+
+log = logging.getLogger(__name__)
 
 BACKUP_KEEP = 7
 
@@ -36,15 +40,17 @@ def _unique_path(directory: Path, prefix: str, now: datetime) -> Path:
 def create_backup(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> Path:
     backup_dir.mkdir(parents=True, exist_ok=True)
     target = _unique_path(backup_dir, "calendar", now)
-    dest = sqlite3.connect(target)
+    part = target.with_name(target.name + ".part")  # calendar_*.db に一致しない
+    dest = sqlite3.connect(part)
     try:
         conn.backup(dest)
     except BaseException:
         dest.close()
-        target.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         raise
     dest.close()
-    rotate(backup_dir)
+    os.replace(part, target)
+    rotate(backup_dir, protect=target)
     return target
 
 
@@ -66,10 +72,17 @@ def list_backups(backup_dir: Path) -> list[BackupInfo]:
     return [t[2] for t in found]
 
 
-def rotate(backup_dir: Path, keep: int = BACKUP_KEEP) -> list[Path]:
+def rotate(backup_dir: Path, keep: int = BACKUP_KEEP,
+           protect: Path | None = None) -> list[Path]:
     removed = []
     for info in list_backups(backup_dir)[keep:]:
-        info.path.unlink()
+        if info.path == protect:
+            continue
+        try:
+            info.path.unlink()
+        except OSError as exc:
+            log.warning("could not delete old backup %s: %s", info.path.name, exc)
+            continue
         removed.append(info.path)
     return removed
 
@@ -78,6 +91,25 @@ def daily_backup(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> P
     if any(b.created.date() == now.date() for b in list_backups(backup_dir)):
         return None
     return create_backup(conn, backup_dir, now)
+
+
+def _require_existing_schema(path: Path) -> None:
+    """connect() は空ファイルを初期化してしまうので、先に読み取り専用で確認する。"""
+    if path.stat().st_size == 0:
+        raise DatabaseCorrupt("backup is empty")
+    try:
+        ro = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        try:
+            version = ro.execute("PRAGMA user_version").fetchone()[0]
+            has_events = ro.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
+            ).fetchone()
+        finally:
+            ro.close()
+    except sqlite3.Error as exc:
+        raise DatabaseCorrupt(str(exc)) from exc
+    if version == 0 or not has_events:
+        raise DatabaseCorrupt("backup has no calendar schema")
 
 
 def restore_backup(backup: Path, db_path: Path, backup_dir: Path,
@@ -90,11 +122,16 @@ def restore_backup(backup: Path, db_path: Path, backup_dir: Path,
     with tempfile.TemporaryDirectory(dir=db_path.parent) as tmp:
         checked = Path(tmp) / "checked.db"
         shutil.copy2(backup, checked)
+        _require_existing_schema(checked)
         connect(checked).close()  # DatabaseError ならここで中断
         saved = None
         if db_path.exists():
             backup_dir.mkdir(parents=True, exist_ok=True)
             saved = _unique_path(backup_dir, "before_restore", now)
-            shutil.copy2(db_path, saved)
+            try:
+                shutil.copy2(db_path, saved)
+            except BaseException:
+                saved.unlink(missing_ok=True)
+                raise
         os.replace(checked, db_path)
     return saved

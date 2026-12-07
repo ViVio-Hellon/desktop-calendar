@@ -99,3 +99,13 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual((self.asked, self.informed), ([], []))
         self.assertEqual(self.paths.db.read_bytes(), before)
         self.assertEqual(self._broken(), [])
+
+    def test_empty_backup_is_restore_failure(self):
+        self.paths.backup_dir.mkdir()
+        (self.paths.backup_dir / "calendar_20260101_000000.db").write_bytes(b"")
+        self._corrupt()
+        conn = self._open(True)
+        self.assertEqual(self.informed,
+                         ["バックアップから復元できませんでした。空の状態で起動します。"])
+        self.assertEqual(EventRepository(conn).list_by_date(D), [])
+        self.assertEqual(len(self._broken()), 1)

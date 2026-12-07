@@ -159,5 +159,19 @@ class DatabaseTest(unittest.TestCase):
         self.assertFalse(self.db.exists())
 
 
+class QuarantineUniqueTest(unittest.TestCase):
+    def test_existing_broken_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "calendar.db"
+            now = datetime(2026, 12, 7, 10, 0, 0)
+            db.write_bytes(b"one")
+            a = quarantine(db, now)
+            db.write_bytes(b"two")
+            b = quarantine(db, now)
+            self.assertNotEqual(a, b)
+            self.assertEqual(a.read_bytes(), b"one")
+            self.assertEqual(b.read_bytes(), b"two")
+
+
 if __name__ == "__main__":
     unittest.main()

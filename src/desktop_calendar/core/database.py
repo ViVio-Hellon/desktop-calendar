@@ -76,6 +76,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 
 def quarantine(db_path: Path, now: datetime) -> Path:
-    target = db_path.with_name(f"{db_path.name}.broken_{now:%Y%m%d_%H%M%S}")
+    base = f"{db_path.name}.broken_{now:%Y%m%d_%H%M%S}"
+    target = db_path.with_name(base)
+    n = 0
+    while target.exists():
+        n += 1
+        target = db_path.with_name(f"{base}_{n}")
     db_path.rename(target)
     return target
