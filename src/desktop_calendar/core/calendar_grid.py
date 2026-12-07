@@ -9,6 +9,8 @@ import calendar
 import datetime as _dt
 from dataclasses import dataclass
 
+from desktop_calendar.core.holiday import holiday_name
+
 CELL_COUNT = 42
 MIN_YEAR = 2000
 MAX_YEAR = 2100
@@ -53,6 +55,13 @@ def grid_range(year: int, month: int) -> tuple[_dt.date, _dt.date]:
     """格子の最初と最後の日。"""
     start = grid_start(year, month)
     return start, start + _dt.timedelta(days=CELL_COUNT - 1)
+
+
+def month_holidays(year: int, month: int) -> dict[_dt.date, str]:
+    """格子の 42 日のうち祝日だけを {日付: 名称} で返す。"""
+    start, _ = grid_range(year, month)
+    days = (start + _dt.timedelta(days=i) for i in range(CELL_COUNT))
+    return {d: name for d in days if (name := holiday_name(d))}
 
 
 def shift_month(year: int, month: int, delta: int) -> tuple[int, int]:

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from desktop_calendar.core.calendar_grid import (
     MAX_YEAR, MIN_YEAR, can_shift, day_tone, grid_range, grid_start,
-    month_grid, move_selection, shift_month,
+    month_grid, month_holidays, move_selection, shift_month,
 )
 
 
@@ -63,6 +63,10 @@ class CalendarGridTest(unittest.TestCase):
         self.assertEqual(day_tone(date(2026, 12, 7), ""), "weekday")
         self.assertEqual(day_tone(date(2027, 1, 1), "元日"), "holiday")
         self.assertEqual(day_tone(date(2026, 11, 3), "文化の日"), "holiday")
+
+    def test_month_holidays(self):
+        h = month_holidays(2026, 12)
+        self.assertEqual(h, {date(2027, 1, 1): "元日"})  # 格子に見える翌月分も含む
 
 
 if __name__ == "__main__":
