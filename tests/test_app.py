@@ -1,0 +1,526 @@
+import tempfile
+import time
+import tkinter as tk
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from unittest import mock
+
+from tests.ui_support import make_root
+from desktop_calendar.app import AppServices, CalendarApp
+from desktop_calendar.core import database
+from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups
+from desktop_calendar.core.geometry import Rect
+from desktop_calendar.core.repository import EventRepository
+from desktop_calendar.core.settings import Settings, load_settings
+from desktop_calendar.ui.event_dialog import DialogResult
+from desktop_calendar.win.paths import AppPaths
+
+D = date
+
+
+class FakeAutostart:
+    def __init__(self, on=False, fail=False):
+        self.on = on
+        self.fail = fail
+        self.calls = []
+
+    def is_enabled(self):
+        return self.on
+
+    def set_enabled(self, on):
+        self.calls.append(on)
+        if self.fail:
+            raise OSError("registry")
+        self.on = on
+
+
+def save(title, d, start=None, memo=""):
+    return DialogResult("save", title, d, start, memo)
+
+
+class AppTestBase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.paths = AppPaths(root=base, db=base / "calendar.db",
+                              settings=base / "settings.json",
+                              backup_dir=base / "backup", log_dir=base / "logs")
+        self.paths.backup_dir.mkdir()
+        self.paths.log_dir.mkdir()
+        self.conn = database.connect(self.paths.db)
+        self.repo = EventRepository(self.conn)
+        self.root = make_root()
+        self.today = D(2026, 12, 7)
+        self.autostart = FakeAutostart()
+        self.answers = []        # ask_event の戻り値（先頭から）
+        self.asked = []          # (呼ばれた時の root.state(), kwargs)
+        self.on_ask = None       # ask_event 内で実行する処理
+        self.confirm_answer = True
+        self.confirms = []
+        self.notes = []
+        self.checks = []
+        self.chosen = None
+        self.choose_calls = []
+        self.choose_states = []
+        self.app = None
+
+    def tearDown(self):
+        if self.app is not None:
+            self.app.conn.close()
+        self.conn.close()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+        self._tmp.cleanup()
+
+    # --- 注入する偽物 ---
+    def _ask(self, master, **kw):
+        self.asked.append((master.state(), kw))
+        if self.on_ask:
+            self.on_ask()
+        return self.answers.pop(0)
+
+    def _confirm(self, msg):
+        self.confirms.append(msg)
+        return self.confirm_answer
+
+    def _choose(self, backups):
+        self.choose_states.append(self.root.state())
+        self.choose_calls.append(backups)
+        return self.chosen
+
+    def make_app(self, settings=None, *, tray=False, monitors=None):
+        services = AppServices(paths=self.paths, autostart=self.autostart,
+                               tray_available=tray, monitors=monitors,
+                               tray_checks=lambda t, a: self.checks.append((t, a)))
+        self.app = CalendarApp(self.root, self.conn, settings or Settings(), services,
+                               today=lambda: self.today, ask_event=self._ask,
+                               confirm=self._confirm, notify=self.notes.append,
+                               choose_backup=self._choose)
+        self.root.update()
+        return self.app
+
+    # --- 観察 ---
+    def has_dot(self, d):
+        cv = self.app.view.canvas
+        return bool(set(cv.find_withtag("dot")) & set(cv.find_withtag(f"cell_{d.isoformat()}")))
+
+    def panel_titles(self):
+        tree = self.app.panel.tree
+        return [tree.item(i)["values"][1] for i in tree.get_children()]
+
+    def pump(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.root.update()
+            time.sleep(0.01)
+
+
+class StartupAndNavigationTests(AppTestBase):
+    def test_startup_shows_today(self):
+        self.repo.add("設備点検", D(2026, 12, 7), "09:00")
+        self.repo.add("忘年会", D(2026, 12, 18))
+        app = self.make_app()
+        self.assertEqual((app.year, app.month), (2026, 12))
+        self.assertEqual(app.selected, D(2026, 12, 7))
+        self.assertEqual(app.today_date, D(2026, 12, 7))
+        self.assertEqual(self.panel_titles(), ["設備点検"])
+        self.assertEqual(app.panel.heading_text(), "12月7日（月）の予定")
+        self.assertTrue(self.has_dot(D(2026, 12, 18)))
+        self.assertEqual(self.root.title(), "カレンダー")
+
+    def test_shift_month_keeps_day_or_month_end(self):
+        app = self.make_app()
+        app.select(D(2027, 1, 31))
+        app.shift_month(-1)
+        self.assertEqual((app.year, app.month, app.selected), (2026, 12, D(2026, 12, 31)))
+        app.select(D(2027, 1, 31))
+        app.shift_month(1)
+        self.assertEqual((app.year, app.month, app.selected), (2027, 2, D(2027, 2, 28)))
+
+    def test_shift_month_stops_at_range_edges(self):
+        app = self.make_app()
+        app.select(D(2000, 1, 15))
+        app.shift_month(-1)
+        self.assertEqual((app.year, app.month, app.selected), (2000, 1, D(2000, 1, 15)))
+        app.select(D(2100, 12, 15))
+        app.shift_month(1)
+        self.assertEqual((app.year, app.month, app.selected), (2100, 12, D(2100, 12, 15)))
+
+    def _key(self, keysym):
+        self.root.focus_force()
+        self.root.update()
+        self.root.event_generate(f"<{keysym}>")
+        self.root.update()
+
+    def test_keys_page_up_down_home(self):
+        app = self.make_app()
+        app.select(D(2027, 1, 31))
+        self._key("Prior")
+        self.assertEqual(app.selected, D(2026, 12, 31))
+        app.select(D(2027, 1, 31))
+        self._key("Next")
+        self.assertEqual((app.year, app.month, app.selected), (2027, 2, D(2027, 2, 28)))
+        self._key("Home")
+        self.assertEqual((app.year, app.month, app.selected), (2026, 12, D(2026, 12, 7)))
+
+    def test_select_other_month_moves_month(self):
+        app = self.make_app()
+        app.select(D(2027, 1, 2))
+        self.assertEqual((app.year, app.month), (2027, 1))
+
+    def test_go_today(self):
+        app = self.make_app()
+        app.select(D(2027, 5, 5))
+        app.go_today()
+        self.assertEqual((app.year, app.month, app.selected), (2026, 12, D(2026, 12, 7)))
+
+    def test_date_rollover_moves_today_only(self):
+        self.today = D(2026, 12, 31)
+        app = self.make_app()
+        self.today = D(2027, 1, 1)
+        app.check_date_rollover()
+        self.assertEqual(app.today_date, D(2027, 1, 1))
+        self.assertEqual((app.year, app.month, app.selected), (2026, 12, D(2026, 12, 31)))
+        # 翌月の薄い日として表示中の 1/1 は今日の丸にしない（表示月外）
+        self.assertEqual(app.view.canvas.find_withtag("today"), ())
+
+    def test_date_rollover_reschedules(self):
+        app = self.make_app()
+        with mock.patch.object(self.root, "after", wraps=self.root.after) as after:
+            app.check_date_rollover()
+        self.assertEqual(after.call_args[0][0], 60000)
+
+
+class EventFlowTests(AppTestBase):
+    def test_add_event_saves_and_shows(self):
+        app = self.make_app()
+        self.answers = [save("棚卸準備", D(2026, 12, 7), "14:00")]
+        app.add_event()
+        self.assertEqual(self.asked[0][1]["event_date"], D(2026, 12, 7))
+        self.assertEqual([e.title for e in self.repo.list_by_date(D(2026, 12, 7))], ["棚卸準備"])
+        self.assertEqual(self.panel_titles(), ["棚卸準備"])
+        self.assertTrue(self.has_dot(D(2026, 12, 7)))
+
+    def test_add_event_on_other_date_selects_it(self):
+        app = self.make_app()
+        self.answers = [save("出張", D(2027, 1, 20))]
+        app.add_event(D(2026, 12, 10))
+        self.assertEqual(self.asked[0][1]["event_date"], D(2026, 12, 10))
+        self.assertEqual((app.year, app.month, app.selected), (2027, 1, D(2027, 1, 20)))
+        self.assertEqual(self.panel_titles(), ["出張"])
+        self.assertTrue(self.has_dot(D(2027, 1, 20)))
+
+    def test_add_event_cancelled(self):
+        app = self.make_app()
+        self.answers = [None]
+        app.add_event()
+        self.assertEqual(self.repo.list_by_date(D(2026, 12, 7)), [])
+
+    def test_add_event_shows_window_before_dialog(self):
+        app = self.make_app(tray=True)
+        app.hide_window()
+        self.root.update()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.answers = [None]
+        app.add_event()
+        self.assertEqual(self.asked[0][0], "normal")
+
+    def test_edit_event_shows_window_before_dialog(self):
+        eid = self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app(tray=True)
+        app.hide_window()
+        self.answers = [None]
+        app.edit_event(eid)
+        self.assertEqual(self.asked[0][0], "normal")
+
+    def test_edit_event_date_change_moves_mark(self):
+        eid = self.repo.add("会議", D(2026, 12, 7), "10:00", "memo")
+        app = self.make_app()
+        self.assertTrue(self.has_dot(D(2026, 12, 7)))
+        self.answers = [save("会議", D(2026, 12, 9), "10:00", "memo")]
+        app.edit_event(eid)
+        kw = self.asked[0][1]
+        self.assertEqual((kw["title"], kw["event_date"], kw["start_time"], kw["memo"], kw["editing"]),
+                         ("会議", D(2026, 12, 7), "10:00", "memo", True))
+        self.assertFalse(self.has_dot(D(2026, 12, 7)))
+        self.assertTrue(self.has_dot(D(2026, 12, 9)))
+        self.assertEqual(app.selected, D(2026, 12, 9))
+        self.assertEqual(self.panel_titles(), ["会議"])
+
+    def test_edit_event_deleted_meanwhile(self):
+        eid = self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        self.on_ask = lambda: self.repo.delete(eid)
+        self.answers = [save("会議2", D(2026, 12, 7))]
+        app.edit_event(eid)
+        self.assertEqual(self.notes, ["この予定は削除されています。"])
+        self.assertEqual(self.panel_titles(), [])
+
+    def test_edit_missing_event_just_refreshes(self):
+        app = self.make_app()
+        app.edit_event(999)
+        self.assertEqual(self.asked, [])
+
+    def test_delete_event_needs_confirm(self):
+        eid = self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        self.confirm_answer = False
+        app.delete_event(eid)
+        self.assertEqual(self.confirms, ["「会議」を削除しますか？"])
+        self.assertIsNotNone(self.repo.get(eid))
+        self.confirm_answer = True
+        app.delete_event(eid)
+        self.assertIsNone(self.repo.get(eid))
+        self.assertEqual(self.panel_titles(), [])
+        self.assertFalse(self.has_dot(D(2026, 12, 7)))
+
+    def test_dialog_delete_goes_through_confirm(self):
+        eid = self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        self.confirm_answer = False
+        self.answers = [DialogResult("delete", "会議", D(2026, 12, 7), None, "")]
+        app.edit_event(eid)
+        self.assertEqual(self.confirms, ["「会議」を削除しますか？"])
+        self.assertIsNotNone(self.repo.get(eid))
+        self.confirm_answer = True
+        self.answers = [DialogResult("delete", "会議", D(2026, 12, 7), None, "")]
+        app.edit_event(eid)
+        self.assertIsNone(self.repo.get(eid))
+
+    def test_delete_missing_event_does_not_confirm(self):
+        app = self.make_app()
+        app.delete_event(999)
+        self.assertEqual(self.confirms, [])
+
+
+class WindowTests(AppTestBase):
+    def test_close_without_tray_quits(self):
+        app = self.make_app(tray=False)
+        with mock.patch.object(app, "quit", wraps=app.quit) as q:
+            app.on_close()
+        q.assert_called_once_with()
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
+    def test_close_with_tray_hides(self):
+        app = self.make_app(tray=True)
+        app.on_close()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.assertIs(app.settings.visible, False)
+        self.assertIs(load_settings(self.paths.settings).visible, False)
+
+    def test_wm_delete_window_calls_on_close(self):
+        app = self.make_app(tray=True)
+        self.root.tk.call(self.root.protocol("WM_DELETE_WINDOW"))
+        self.assertEqual(self.root.state(), "withdrawn")
+
+    def test_start_hidden_only_with_tray(self):
+        self.make_app(Settings(visible=False), tray=True)
+        self.assertEqual(self.root.state(), "withdrawn")
+
+    def test_start_shown_without_tray_even_if_hidden_before(self):
+        self.make_app(Settings(visible=False), tray=False)
+        self.assertEqual(self.root.state(), "normal")
+
+    def test_toggle_and_show(self):
+        app = self.make_app(tray=True)
+        app.toggle_window()
+        self.assertEqual(self.root.state(), "withdrawn")
+        app.toggle_window()
+        self.assertEqual(self.root.state(), "normal")
+        self.assertIs(app.settings.visible, True)
+        app.handle_command("toggle")
+        self.assertEqual(self.root.state(), "withdrawn")
+        app.handle_command("show")
+        self.assertEqual(self.root.state(), "normal")
+
+    def test_set_topmost_saved(self):
+        # Xvfb（WMなし）では表示中の窓の -topmost は読み返せないので、呼び出しを確認する
+        app = self.make_app()
+        with mock.patch.object(self.root, "attributes", wraps=self.root.attributes) as attrs:
+            app.set_topmost(True)
+            attrs.assert_called_with("-topmost", True)
+            self.assertIs(load_settings(self.paths.settings).topmost, True)
+            self.assertEqual(self.checks[-1], (True, False))
+            app.handle_command("topmost")
+            attrs.assert_called_with("-topmost", False)
+        self.assertIs(load_settings(self.paths.settings).topmost, False)
+
+    def test_topmost_restored_at_startup(self):
+        self.make_app(Settings(topmost=True))
+        self.assertTrue(int(self.root.attributes("-topmost")))
+
+    def test_initial_geometry_uses_place_window(self):
+        mons = ([Rect(0, 0, 1280, 1024)], Rect(0, 0, 1280, 984))
+        self.make_app(Settings(x=5000, y=5000), monitors=lambda: mons)
+        self.assertEqual(self.root.geometry(), "260x430+1004+16")
+        self.assertEqual(self.root.minsize(), (220, 360))
+
+    def test_saved_geometry_restored(self):
+        mons = ([Rect(0, 0, 1280, 1024)], Rect(0, 0, 1280, 984))
+        self.make_app(Settings(x=100, y=120, width=300, height=500), monitors=lambda: mons)
+        self.assertEqual(self.root.geometry(), "300x500+100+120")
+
+    def test_move_saves_position_debounced(self):
+        self.make_app()
+        self.pump(0.6)
+        self.root.geometry("+50+60")
+        self.root.update()
+        self.pump(0.6)
+        s = load_settings(self.paths.settings)
+        self.assertEqual((s.x, s.y), (50, 60))
+
+    def test_quit_saves_and_is_idempotent(self):
+        app = self.make_app()
+        self.root.geometry("280x400+70+80")
+        self.root.update()
+        app.quit()
+        app.quit()
+        s = load_settings(self.paths.settings)
+        self.assertEqual((s.x, s.y, s.width, s.height, s.visible), (70, 80, 280, 400, True))
+
+    def test_quit_while_hidden_remembers_hidden(self):
+        app = self.make_app(tray=True)
+        app.hide_window()
+        app.handle_command("quit")
+        self.assertIs(load_settings(self.paths.settings).visible, False)
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
+    def test_settings_save_error_is_logged(self):
+        app = self.make_app()
+        with mock.patch("desktop_calendar.app.save_settings", side_effect=OSError("disk")):
+            with self.assertLogs("desktop_calendar.app", "WARNING"):
+                app.set_topmost(True)
+        self.assertIs(app.settings.topmost, True)
+
+    def test_unknown_command_ignored(self):
+        app = self.make_app()
+        app.handle_command("bogus")
+        self.assertEqual(self.notes, [])
+
+
+class TrayCommandTests(AppTestBase):
+    def test_tray_checks_at_startup(self):
+        self.autostart.on = True
+        self.make_app(Settings(topmost=True))
+        self.assertEqual(self.checks, [(True, True)])
+
+    def test_autostart_toggle(self):
+        app = self.make_app()
+        app.handle_command("autostart")
+        self.assertEqual(self.autostart.calls, [True])
+        self.assertEqual(self.checks[-1], (False, True))
+        app.handle_command("autostart")
+        self.assertEqual(self.autostart.calls, [True, False])
+        self.assertEqual(self.checks[-1], (False, False))
+
+    def test_autostart_failure_notifies(self):
+        self.autostart.fail = True
+        app = self.make_app()
+        with self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.handle_command("autostart")
+        self.assertEqual(self.notes, ["自動起動の設定を変更できませんでした。"])
+        self.assertEqual(self.checks[-1], (False, False))
+
+    def test_backup_command_adds_file(self):
+        app = self.make_app()
+        before = len(list(self.paths.backup_dir.iterdir()))
+        app.handle_command("backup")
+        self.assertEqual(len(list(self.paths.backup_dir.iterdir())), before + 1)
+        self.assertEqual(self.notes, ["バックアップを作成しました。"])
+
+    def test_backup_command_failure(self):
+        app = self.make_app()
+        with mock.patch("desktop_calendar.app.create_backup", side_effect=OSError("disk")), \
+                self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.handle_command("backup")
+        self.assertEqual(self.notes, ["バックアップを作成できませんでした。"])
+
+
+class RestoreTests(AppTestBase):
+    def _backup_with(self, title):
+        eid = self.repo.add(title, D(2026, 12, 7))
+        path = create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 6, 21, 5, 9))
+        return eid, BackupInfo(path, datetime(2026, 12, 6, 21, 5, 9))
+
+    def test_restore_without_backups(self):
+        app = self.make_app()
+        app.handle_command("restore")
+        self.assertEqual(self.notes, ["バックアップがありません。"])
+        self.assertEqual(self.choose_calls, [])
+
+    def test_restore_success(self):
+        _, info = self._backup_with("古い予定")
+        self.repo.add("新しい予定", D(2026, 12, 7))
+        app = self.make_app(tray=True)
+        app.hide_window()
+        self.chosen = info
+        app.handle_command("restore")
+        self.assertEqual(self.choose_states, ["normal"])
+        self.assertEqual([b.path for b in self.choose_calls[0]], [info.path])
+        self.assertEqual(self.confirms,
+                         ["2026/12/06 21:05 のバックアップから復元しますか？\n現在のデータは別に保存されます。"])
+        self.assertIsNot(app.conn, self.conn)
+        self.assertEqual(self.panel_titles(), ["古い予定"])
+        titles = [e.title for e in EventRepository(app.conn).list_by_date(D(2026, 12, 7))]
+        self.assertEqual(titles, ["古い予定"])
+        self.assertEqual(len(list(self.paths.backup_dir.glob("before_restore_*.db"))), 1)
+        self.assertEqual(self.notes, ["復元しました。"])
+        # 新しい接続で追加もできる
+        self.answers = [save("追加", D(2026, 12, 7))]
+        app.add_event()
+        self.assertEqual(self.panel_titles(), ["古い予定", "追加"])
+
+    def test_restore_cancelled_in_picker(self):
+        self._backup_with("古い予定")
+        self.repo.add("新しい予定", D(2026, 12, 7))
+        app = self.make_app()
+        self.chosen = None
+        app.handle_command("restore")
+        self.assertEqual(self.confirms, [])
+        self.assertIs(app.conn, self.conn)
+        self.assertEqual(self.panel_titles(), ["古い予定", "新しい予定"])
+        self.assertEqual(list(self.paths.backup_dir.glob("before_restore_*.db")), [])
+
+    def test_restore_declined_at_confirm(self):
+        _, info = self._backup_with("古い予定")
+        self.repo.add("新しい予定", D(2026, 12, 7))
+        app = self.make_app()
+        self.chosen = info
+        self.confirm_answer = False
+        app.handle_command("restore")
+        self.assertIs(app.conn, self.conn)
+        self.assertEqual(len(self.repo.list_by_date(D(2026, 12, 7))), 2)
+        self.assertEqual(self.notes, [])
+
+    def test_restore_failure_keeps_data(self):
+        self.repo.add("今の予定", D(2026, 12, 7))
+        bad = self.paths.backup_dir / "calendar_20261201_000000.db"
+        bad.write_bytes(b"not a database" * 100)
+        app = self.make_app()
+        self.chosen = BackupInfo(bad, datetime(2026, 12, 1))
+        before = self.paths.db.read_bytes()
+        with self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.handle_command("restore")
+        self.assertEqual(self.notes, ["復元できませんでした。現在のデータはそのままです。"])
+        self.assertEqual(self.paths.db.read_bytes(), before)
+        titles = [e.title for e in EventRepository(app.conn).list_by_date(D(2026, 12, 7))]
+        self.assertEqual(titles, ["今の予定"])
+        self.assertEqual(self.panel_titles(), ["今の予定"])
+
+    def test_restore_lists_backups_newest_first(self):
+        create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 1))
+        create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 3))
+        app = self.make_app()
+        app.handle_command("restore")
+        self.assertEqual([b.created for b in self.choose_calls[0]],
+                         [datetime(2026, 12, 3), datetime(2026, 12, 1)])
+        self.assertEqual(list_backups(self.paths.backup_dir)[0].created, datetime(2026, 12, 3))
+
+
+if __name__ == "__main__":
+    unittest.main()

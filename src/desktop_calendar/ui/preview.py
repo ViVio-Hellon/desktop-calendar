@@ -1,63 +1,64 @@
-"""見た目確認用プレビュー（ダミーデータ・DBなし）。Task 9 で置き換える。"""
+"""見た目確認用プレビュー: 一時フォルダの DB でアプリ本体（CalendarApp）を起動する。
+
+`python -m desktop_calendar.ui.preview`。実データ・実設定には触れない。
+"""
 from __future__ import annotations
 
+import tempfile
 import tkinter as tk
 from datetime import date
+from pathlib import Path
 
-from desktop_calendar.core.calendar_grid import month_holidays, shift_month
-from desktop_calendar.ui import theme
-from desktop_calendar.ui.calendar_view import CalendarView
-from desktop_calendar.ui.day_panel import DayPanel
+from desktop_calendar.app import AppServices, CalendarApp
+from desktop_calendar.core import database
+from desktop_calendar.core.repository import EventRepository
+from desktop_calendar.core.settings import Settings
+from desktop_calendar.win.paths import AppPaths
 
 D = date
-SAMPLE: dict[date, list[tuple[int, str | None, str]]] = {
-    D(2026, 12, 3): [(1, "10:00", "定例会議")],
-    D(2026, 12, 7): [(2, "09:00", "設備点検"), (3, "14:00", "棚卸準備")],
-    D(2026, 12, 10): [(4, None, "健康診断")],
-    D(2026, 12, 15): [(5, "17:00", "部品発注締切")],
-    D(2026, 12, 18): [(6, "18:30", "忘年会")],
-    D(2026, 12, 22): [(7, "13:00", "品質会議"), (8, "15:00", "来客対応"), (9, "16:30", "日報確認")],
-    D(2026, 12, 28): [(10, None, "仕事納め")],
-}
+SAMPLE: list[tuple[date, str | None, str]] = [
+    (D(2026, 12, 3), "10:00", "定例会議"),
+    (D(2026, 12, 7), "09:00", "設備点検"),
+    (D(2026, 12, 7), "14:00", "棚卸準備"),
+    (D(2026, 12, 10), None, "健康診断"),
+    (D(2026, 12, 15), "17:00", "部品発注締切"),
+    (D(2026, 12, 18), "18:30", "忘年会"),
+    (D(2026, 12, 22), "13:00", "品質会議"),
+    (D(2026, 12, 22), "15:00", "来客対応"),
+    (D(2026, 12, 22), "16:30", "日報確認"),
+    (D(2026, 12, 28), None, "仕事納め"),
+]
+
+
+class _NoAutostart:
+    def is_enabled(self) -> bool:
+        return False
+
+    def set_enabled(self, on: bool) -> None:
+        pass
 
 
 def main() -> None:
-    root = tk.Tk()
-    root.title("カレンダー")
-    root.geometry("260x430")
-    root.minsize(220, 360)
-    root.configure(bg=theme.BG)
-    today = date(2026, 12, 7)  # 再現性のため固定
-    state = {"y": 2026, "m": 12, "sel": date(2026, 12, 7)}
-
-    def refresh() -> None:
-        hol = month_holidays(state["y"], state["m"])
-        view.show(state["y"], state["m"], selected=state["sel"], today=today,
-                  marked=set(SAMPLE), holidays=hol)
-        panel.show(state["sel"], hol.get(state["sel"], ""), SAMPLE.get(state["sel"], []))
-
-    def shift(delta: int) -> None:
-        state["y"], state["m"] = shift_month(state["y"], state["m"], delta)
-        refresh()
-
-    def select(d: date) -> None:
-        state["sel"] = d
-        state["y"], state["m"] = d.year, d.month
-        refresh()
-
-    def go_today() -> None:
-        select(today)
-
-    view = CalendarView(root, on_shift=shift, on_today=go_today,
-                        on_select=select, on_activate=lambda d: None)
-    panel = DayPanel(root, on_add=lambda: None, on_edit=lambda i: None, on_delete=lambda i: None)
-    root.grid_columnconfigure(0, weight=1)
-    root.grid_rowconfigure(0, weight=6, minsize=200)
-    root.grid_rowconfigure(1, weight=4, minsize=110)
-    view.grid(row=0, column=0, sticky="nsew")
-    panel.grid(row=1, column=0, sticky="nsew")
-    refresh()
-    root.mainloop()
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        paths = AppPaths(root=base, db=base / "calendar.db", settings=base / "settings.json",
+                         backup_dir=base / "backup", log_dir=base / "logs")
+        paths.backup_dir.mkdir()
+        paths.log_dir.mkdir()
+        conn = database.connect(paths.db)
+        app = None
+        try:
+            repo = EventRepository(conn)
+            for d, start, title in SAMPLE:
+                repo.add(title, d, start)
+            root = tk.Tk()
+            app = CalendarApp(root, conn, Settings(), AppServices(paths, _NoAutostart()),
+                              today=lambda: date(2026, 12, 7))  # 再現性のため固定
+            root.mainloop()
+        finally:
+            if app is not None:
+                app.conn.close()  # 復元で接続が差し替わっていることがある
+            conn.close()
 
 
 if __name__ == "__main__":
