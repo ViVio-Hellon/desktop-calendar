@@ -1,0 +1,82 @@
+"""多重起動防止（名前付きミューテックス）。Windows 以外では常に起動を許可する。"""
+from __future__ import annotations
+
+import ctypes
+import functools
+import logging
+import sys
+
+MUTEX_NAME = "Local\\DesktopCalendar_SingleInstance"
+TRAY_CLASS = "DesktopCalendarTrayWnd"
+WM_APP_SHOW = 0x8001  # WM_APP + 1: 既存インスタンスに「表示して」と頼む
+ERROR_ALREADY_EXISTS = 183
+
+log = logging.getLogger(__name__)
+
+
+@functools.cache
+def _kernel32():
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    k.CreateMutexW.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.CloseHandle.restype = wintypes.BOOL
+    return k
+
+
+@functools.cache
+def _user32():
+    from ctypes import wintypes
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    u.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    u.FindWindowW.restype = wintypes.HWND
+    u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u.PostMessageW.restype = wintypes.BOOL
+    return u
+
+
+class SingleInstance:
+    def __init__(self) -> None:
+        self._handle: int | None = None
+
+    def acquire(self) -> bool:
+        """最初のインスタンスなら True。既に起動中なら False。"""
+        if sys.platform != "win32":
+            return True
+        if self._handle:
+            return True
+        k = _kernel32()
+        handle = k.CreateMutexW(None, False, MUTEX_NAME)
+        err = ctypes.get_last_error()
+        if not handle:
+            # 判定できないときは起動を妨げない
+            log.warning("CreateMutexW failed: error %d", err)
+            return True
+        if err == ERROR_ALREADY_EXISTS:
+            k.CloseHandle(handle)
+            return False
+        self._handle = handle
+        return True
+
+    def release(self) -> None:
+        if self._handle:
+            try:
+                _kernel32().CloseHandle(self._handle)
+            except Exception:
+                log.exception("CloseHandle failed")
+            self._handle = None
+
+    def notify_existing(self) -> bool:
+        """既存インスタンスのトレイ窓に WM_APP_SHOW を送る。送れたら True。"""
+        if sys.platform != "win32":
+            return False
+        try:
+            u = _user32()
+            hwnd = u.FindWindowW(TRAY_CLASS, None)
+            if not hwnd:
+                return False
+            return bool(u.PostMessageW(hwnd, WM_APP_SHOW, 0, 0))
+        except Exception:
+            log.exception("notify_existing failed")
+            return False
