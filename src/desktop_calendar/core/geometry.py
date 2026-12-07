@@ -31,4 +31,5 @@ def place_window(x: int | None, y: int | None, w: int, h: int,
         strip = Rect(x, y, x + w, y + TITLE_STRIP)
         if any(_intersects(strip, m) for m in monitors):
             return (x, y, w, h)
-    return (work_area.right - w - MARGIN, work_area.top + MARGIN, w, h)
+    return (max(work_area.right - w - MARGIN, work_area.left),
+            work_area.top + MARGIN, w, h)

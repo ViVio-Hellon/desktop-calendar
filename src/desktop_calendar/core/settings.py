@@ -35,7 +35,7 @@ def load_settings(path: Path) -> Settings:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Settings()
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         _log.warning("設定を読み込めません。既定値を使います: %s", e)
         return Settings()
     try:

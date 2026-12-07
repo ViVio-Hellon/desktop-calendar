@@ -1,6 +1,8 @@
 import json
+import os
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from desktop_calendar.core.settings import (
@@ -44,6 +46,20 @@ class SettingsTest(unittest.TestCase):
         self.path.write_text("[1, 2]", encoding="utf-8")
         with self.assertLogs("desktop_calendar.core.settings", level="WARNING"):
             self.assertEqual(load_settings(self.path), Settings())
+
+    def test_non_utf8_gives_defaults_and_warns(self):
+        self.path.write_bytes(b"\xff\xfe\x00bad")
+        with self.assertLogs("desktop_calendar.core.settings", level="WARNING"):
+            self.assertEqual(load_settings(self.path), Settings())
+
+    def test_save_failure_cleans_up_and_keeps_old_file(self):
+        save_settings(self.path, Settings(x=1))
+        before = self.path.read_bytes()
+        with mock.patch("os.replace", side_effect=OSError("boom")):
+            with self.assertRaises(OSError):
+                save_settings(self.path, Settings(x=2))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual([f.name for f in self.dir.iterdir()], ["settings.json"])
 
     def test_per_field_fallback(self):
         self.path.write_text('{"width": "abc", "topmost": true}', encoding="utf-8")

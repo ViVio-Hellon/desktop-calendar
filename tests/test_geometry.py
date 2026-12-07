@@ -44,7 +44,12 @@ class PlaceWindowTest(unittest.TestCase):
         work = Rect(0, 0, 800, 600)
         x, y, w, h = place_window(None, None, 1000, 900, [Rect(0, 0, 800, 600)], work)
         self.assertEqual((w, h), (800, 600))
-        self.assertEqual((x, y), (800 - 800 - 16, 16))
+        self.assertEqual((x, y), (0, 16))
+
+    def test_default_x_not_left_of_work_area(self):
+        work = Rect(100, 50, 900, 650)
+        x, y, w, h = place_window(None, None, 800, 600, [work], work)
+        self.assertEqual((x, y), (100, 66))
 
     def test_never_below_minimum(self):
         work = Rect(0, 0, 200, 300)
