@@ -56,6 +56,7 @@ class AppTestBase(unittest.TestCase):
         self.answers = []        # ask_event の戻り値（先頭から）
         self.asked = []          # (呼ばれた時の root.state(), kwargs)
         self.on_ask = None       # ask_event 内で実行する処理
+        self.on_confirm = None   # confirm 内で実行する処理
         self.confirm_answer = True
         self.confirms = []
         self.notes = []
@@ -84,6 +85,8 @@ class AppTestBase(unittest.TestCase):
 
     def _confirm(self, msg):
         self.confirms.append(msg)
+        if self.on_confirm:
+            self.on_confirm()
         return self.confirm_answer
 
     def _choose(self, backups):
@@ -325,6 +328,13 @@ class WindowTests(AppTestBase):
         self.make_app(Settings(visible=False), tray=False)
         self.assertEqual(self.root.state(), "normal")
 
+    def test_toggle_hides_maximized_window(self):
+        app = self.make_app(tray=True)
+        with mock.patch.object(self.root, "state", return_value="zoomed"):
+            app.toggle_window()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.assertIs(app.settings.visible, False)
+
     def test_toggle_and_show(self):
         app = self.make_app(tray=True)
         app.toggle_window()
@@ -366,9 +376,13 @@ class WindowTests(AppTestBase):
 
     def test_move_saves_position_debounced(self):
         self.make_app()
-        self.pump(0.6)
+        self.pump(0.7)  # 起動時の位置保存を済ませる
+        before = load_settings(self.paths.settings)
+        self.assertNotEqual((before.x, before.y), (50, 60))
         self.root.geometry("+50+60")
         self.root.update()
+        self.pump(0.1)  # 500ms 未満ではまだ保存しない
+        self.assertEqual(load_settings(self.paths.settings), before)
         self.pump(0.6)
         s = load_settings(self.paths.settings)
         self.assertEqual((s.x, s.y), (50, 60))
@@ -441,6 +455,48 @@ class TrayCommandTests(AppTestBase):
         self.assertEqual(self.notes, ["バックアップを作成できませんでした。"])
 
 
+class BusyTests(AppTestBase):
+    """モーダル表示中（入れ子の wait_window 中）に届いたトレイ命令は show 以外無視する。"""
+
+    def test_commands_ignored_while_dialog_open(self):
+        _, info = RestoreTests._backup_with(self, "古い予定")
+        app = self.make_app()
+        self.chosen = info
+        states = []
+
+        def inside():
+            with self.assertLogs("desktop_calendar.app", "INFO"):
+                app.handle_command("quit")
+                app.handle_command("restore")
+                app.handle_command("topmost")
+            app.hide_window()
+            app.handle_command("show")
+            states.append(self.root.state())
+        self.on_ask = inside
+        self.answers = [save("追加", D(2026, 12, 7))]
+        app.add_event()
+        self.assertTrue(self.root.winfo_exists())
+        self.assertEqual(self.choose_calls, [])
+        self.assertIs(app.settings.topmost, False)
+        self.assertEqual(states, ["normal"])
+        self.assertEqual(self.panel_titles(), ["古い予定", "追加"])
+        # 閉じた後は通常どおり受け付ける
+        app.handle_command("topmost")
+        self.assertIs(app.settings.topmost, True)
+
+    def test_commands_ignored_while_confirm_open(self):
+        eid = self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+
+        def inside():
+            with self.assertLogs("desktop_calendar.app", "INFO"):
+                app.handle_command("quit")
+        self.on_confirm = inside
+        app.delete_event(eid)
+        self.assertTrue(self.root.winfo_exists())
+        self.assertIsNone(self.repo.get(eid))
+
+
 class RestoreTests(AppTestBase):
     def _backup_with(self, title):
         eid = self.repo.add(title, D(2026, 12, 7))
@@ -511,6 +567,28 @@ class RestoreTests(AppTestBase):
         titles = [e.title for e in EventRepository(app.conn).list_by_date(D(2026, 12, 7))]
         self.assertEqual(titles, ["今の予定"])
         self.assertEqual(self.panel_titles(), ["今の予定"])
+
+    def _assert_reconnect_failure_quits(self, info):
+        app = self.make_app()
+        self.chosen = info
+        with mock.patch("desktop_calendar.core.database.connect",
+                        side_effect=database.DatabaseUnavailable("locked")), \
+                mock.patch.object(app, "quit", wraps=app.quit) as q, \
+                self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.handle_command("restore")
+        self.assertEqual(self.notes[-1], "データを開けませんでした。終了します。")
+        q.assert_called_once_with()
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
+    def test_reconnect_failure_after_restore_quits(self):
+        _, info = self._backup_with("古い予定")
+        self._assert_reconnect_failure_quits(info)
+
+    def test_reconnect_failure_after_failed_restore_quits(self):
+        bad = self.paths.backup_dir / "calendar_20261201_000000.db"
+        bad.write_bytes(b"not a database" * 100)
+        self._assert_reconnect_failure_quits(BackupInfo(bad, datetime(2026, 12, 1)))
 
     def test_restore_lists_backups_newest_first(self):
         create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 1))

@@ -60,12 +60,15 @@ class CalendarApp:
         self.settings = settings
         self.services = services
         self._today = today
-        self._ask_event = ask_event
-        self._confirm = confirm or (
-            lambda msg: messagebox.askyesno(APP_TITLE, msg, parent=root))
-        self._notify = notify or (
-            lambda msg: messagebox.showinfo(APP_TITLE, msg, parent=root))
-        self._choose_backup = choose_backup or (lambda backups: ask_backup(root, backups))
+        # モーダル（入れ子の wait_window）中は _busy > 0。トレイ命令の受付を制限する
+        self._busy = 0
+        self._ask_event = self._modal(ask_event)
+        self._confirm = self._modal(confirm or (
+            lambda msg: messagebox.askyesno(APP_TITLE, msg, parent=root)))
+        self._notify = self._modal(notify or (
+            lambda msg: messagebox.showinfo(APP_TITLE, msg, parent=root)))
+        self._choose_backup = self._modal(
+            choose_backup or (lambda backups: ask_backup(root, backups)))
         self._save_job: str | None = None
         self._rollover_job: str | None = None
         self._closed = False
@@ -193,7 +196,7 @@ class CalendarApp:
         self.save_settings()
 
     def toggle_window(self) -> None:
-        if self.root.state() == "normal":
+        if self.root.state() in ("normal", "zoomed"):  # zoomed = 最大化（Windows）
             self.hide_window()
         else:
             self.show_window()
@@ -240,6 +243,9 @@ class CalendarApp:
     # --- トレイ ---
     def handle_command(self, cmd: str) -> None:
         if self._closed:
+            return
+        if self._busy and cmd != "show":
+            log.info("command ignored while a dialog is open: %r", cmd)
             return
         if cmd == "toggle":
             self.toggle_window()
@@ -304,17 +310,34 @@ class CalendarApp:
             restore_backup(info.path, paths.db, paths.backup_dir, datetime.now())
         except (OSError, sqlite3.Error, database.DatabaseError) as exc:
             log.warning("restore failed: %s", exc)
-            self._reconnect()
-            self.refresh()
-            self._notify("復元できませんでした。現在のデータはそのままです。")
+            if self._reconnect():
+                self.refresh()
+                self._notify("復元できませんでした。現在のデータはそのままです。")
             return
-        self._reconnect()
-        self.refresh()
-        self._notify("復元しました。")
+        if self._reconnect():
+            self.refresh()
+            self._notify("復元しました。")
 
-    def _reconnect(self) -> None:
-        self.conn = database.connect(self.services.paths.db)
+    def _reconnect(self) -> bool:
+        """DB を開き直す。開けなければ閉じた接続のまま動かさず、知らせて終了する。"""
+        try:
+            self.conn = database.connect(self.services.paths.db)
+        except (OSError, sqlite3.Error, database.DatabaseError) as exc:
+            log.warning("could not reopen database: %s", exc)
+            self._notify("データを開けませんでした。終了します。")
+            self.quit()
+            return False
         self.repo = EventRepository(self.conn)
+        return True
+
+    def _modal(self, fn: Callable) -> Callable:
+        def call(*args, **kwargs):
+            self._busy += 1
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                self._busy -= 1
+        return call
 
     # --- 窓の位置・サイズ ---
     def _apply_geometry(self) -> None:
