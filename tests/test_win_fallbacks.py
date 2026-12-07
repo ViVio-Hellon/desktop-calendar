@@ -3,6 +3,7 @@ import ctypes
 import queue
 import sys
 import threading
+import types
 import unittest
 from ctypes import wintypes
 from pathlib import Path
@@ -344,18 +345,53 @@ class TrayWithFakeApiTest(unittest.TestCase):
         icon.stop()
         self.api.user32.DestroyIcon.assert_called_once_with(0x99)
 
-    def test_start_false_when_icon_cannot_be_added(self):
-        self.api.shell32.Shell_NotifyIconW.return_value = 0
-        self.api.user32.IsWindow.return_value = 1
+    def test_add_failure_keeps_loop_and_taskbar_created_readds(self):
+        """NIM_ADD が全部失敗しても窓とループは残り、TaskbarCreated で登録し直す。"""
+        s = self.api.shell32
+        s.Shell_NotifyIconW.return_value = 0
         icon = TrayIcon(self.cmds.append)
-        with self.assertLogs("desktop_calendar.win.tray", level="ERROR"):
-            self.assertIs(icon.start(), False)
-        icon._thread.join(2)
+        self.addCleanup(icon.stop)
+        self.assertIs(icon.icon_visible, False)  # 登録前
+        with self.assertLogs("desktop_calendar.win.tray", level="WARNING"):
+            self.assertIs(icon.start(), True)
         self.assertEqual(len(self._notify_calls(tray.NIM_ADD)), tray.ADD_RETRIES)
-        self.api.user32.DestroyWindow.assert_called_once_with(HWND)
+        self.assertIs(icon.icon_visible, False)
+        thread = icon._thread
+        self.assertTrue(thread.is_alive())  # メッセージループは動いたまま
+        self.api.user32.DestroyWindow.assert_not_called()
+        self.api.user32.UnregisterClassW.assert_not_called()
+        s.Shell_NotifyIconW.return_value = 1
+        self.assertEqual(self._proc(icon, TASKBAR_CREATED), 0)
+        self.assertIs(icon.icon_visible, True)
+        self.assertEqual(len(self._notify_calls(tray.NIM_ADD)), tray.ADD_RETRIES + 1)
+        icon.stop()
+        self.assertFalse(thread.is_alive())
+        self.assertIs(icon.icon_visible, False)
+        self.assertEqual(len(self._notify_calls(tray.NIM_DELETE)), 1)
+
+    def test_stop_without_added_icon_skips_nim_delete(self):
+        self.api.shell32.Shell_NotifyIconW.return_value = 0
+        icon = TrayIcon(self.cmds.append)
+        self.addCleanup(icon.stop)
+        with self.assertLogs("desktop_calendar.win.tray", level="WARNING"):
+            self.assertIs(icon.start(), True)
+        thread = icon._thread
+        icon.stop()
+        icon.stop()
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self._notify_calls(tray.NIM_DELETE), [])
+        self.api.user32.PostMessageW.assert_any_call(HWND, tray.WM_CLOSE, 0, 0)
         self.api.user32.UnregisterClassW.assert_called_once()
+        self.assertIs(icon.icon_visible, False)
+
+    def test_icon_visible_after_start_and_stop(self):
+        icon = TrayIcon(self.cmds.append)
+        self.addCleanup(icon.stop)
+        self.assertIs(icon.icon_visible, False)
+        self.assertIs(icon.start(), True)
+        self.assertIs(icon.icon_visible, True)
         icon.stop()
-        icon.stop()
+        self.assertIs(icon.icon_visible, False)
 
     def _proc(self, icon, msg, lparam=0):
         return icon._window_proc(HWND, msg, 1, lparam)
@@ -420,6 +456,217 @@ class TrayWithFakeApiTest(unittest.TestCase):
         icon = TrayIcon(boom)
         with self.assertLogs("desktop_calendar.win.tray", level="ERROR"):
             self.assertEqual(self._proc(icon, tray.WM_TRAY_CALLBACK, tray.WM_LBUTTONUP), 0)
+
+
+ERROR_ACCESS_DENIED = 5
+MUTEX_HANDLE = 0x88
+
+
+class SingleInstanceWithFakeApiTest(unittest.TestCase):
+    """kernel32 / user32 を模擬して、Windows 分岐の判定を確かめる。"""
+
+    def setUp(self):
+        self.k = mock.MagicMock(name="kernel32")
+        self.u = mock.MagicMock(name="user32")
+        self.last_error = 0
+        for patcher in (mock.patch.object(sys, "platform", "win32"),
+                        mock.patch.object(single_instance, "_kernel32", return_value=self.k),
+                        mock.patch.object(single_instance, "_user32", return_value=self.u),
+                        mock.patch.object(ctypes, "get_last_error",
+                                          side_effect=lambda: self.last_error, create=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_acquire_success_keeps_handle(self):
+        self.k.CreateMutexW.return_value = MUTEX_HANDLE
+        si = SingleInstance()
+        self.assertIs(si.acquire(), True)
+        self.k.CreateMutexW.assert_called_once_with(None, False, single_instance.MUTEX_NAME)
+        self.k.CloseHandle.assert_not_called()
+        si.release()
+        self.k.CloseHandle.assert_called_once_with(MUTEX_HANDLE)
+
+    def test_acquire_already_exists_closes_handle(self):
+        self.k.CreateMutexW.return_value = MUTEX_HANDLE
+        self.last_error = single_instance.ERROR_ALREADY_EXISTS
+        si = SingleInstance()
+        self.assertIs(si.acquire(), False)
+        self.k.CloseHandle.assert_called_once_with(MUTEX_HANDLE)
+        si.release()
+        self.k.CloseHandle.assert_called_once()  # 二重に閉じない
+
+    def test_acquire_access_denied_means_running(self):
+        """管理者権限で動く既存インスタンスのミューテックスは開けない → 既に起動中。"""
+        self.k.CreateMutexW.return_value = None
+        self.last_error = ERROR_ACCESS_DENIED
+        self.assertIs(SingleInstance().acquire(), False)
+        self.k.CloseHandle.assert_not_called()
+
+    def test_acquire_other_error_fails_open(self):
+        self.k.CreateMutexW.return_value = None
+        self.last_error = 87  # ERROR_INVALID_PARAMETER
+        with self.assertLogs("desktop_calendar.win.single_instance", level="WARNING"):
+            self.assertIs(SingleInstance().acquire(), True)
+        self.k.CloseHandle.assert_not_called()
+
+    def test_notify_existing_allows_foreground_then_posts(self):
+        self.u.FindWindowW.return_value = HWND
+        self.u.AllowSetForegroundWindow.return_value = 1
+        self.u.PostMessageW.return_value = 1
+        self.assertIs(SingleInstance().notify_existing(), True)
+        self.u.FindWindowW.assert_called_once_with(single_instance.TRAY_CLASS, None)
+        calls = [(name, args) for name, args, _k in self.u.mock_calls
+                 if name in ("AllowSetForegroundWindow", "PostMessageW")]
+        self.assertEqual(calls, [
+            ("AllowSetForegroundWindow", (single_instance.ASFW_ANY,)),
+            ("PostMessageW", (HWND, single_instance.WM_APP_SHOW, 0, 0))])
+        self.assertEqual(single_instance.ASFW_ANY, 0xFFFFFFFF)
+
+    def test_notify_existing_ignores_allow_foreground_failure(self):
+        self.u.FindWindowW.return_value = HWND
+        self.u.AllowSetForegroundWindow.return_value = 0
+        self.u.PostMessageW.return_value = 1
+        with self.assertLogs("desktop_calendar.win.single_instance", level="DEBUG") as cm:
+            self.assertIs(SingleInstance().notify_existing(), True)
+        self.assertTrue(all(r.levelname == "DEBUG" for r in cm.records))
+        self.u.PostMessageW.assert_called_once_with(HWND, single_instance.WM_APP_SHOW, 0, 0)
+
+    def test_notify_existing_without_window(self):
+        self.u.FindWindowW.return_value = None
+        self.assertIs(SingleInstance().notify_existing(), False)
+        self.u.PostMessageW.assert_not_called()
+
+
+class _FakeKey:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _fake_winreg(store: dict):
+    """store = {キーのパス: {値の名前: (値, 型)}} を読み書きする winreg の代わり。"""
+    w = types.ModuleType("winreg")
+    w.HKEY_CURRENT_USER = 0x80000001
+    w.KEY_SET_VALUE = 0x0002
+    w.KEY_QUERY_VALUE = 0x0001
+    w.REG_SZ = 1
+    w.calls = []
+
+    def create_key_ex(hkey, sub, reserved=0, access=0):
+        w.calls.append(("CreateKeyEx", hkey, sub, access))
+        store.setdefault(sub, {})
+        return _FakeKey(sub)
+
+    def open_key(hkey, sub, reserved=0, access=0):
+        w.calls.append(("OpenKey", hkey, sub, access))
+        if sub not in store:
+            raise FileNotFoundError(sub)
+        return _FakeKey(sub)
+
+    def set_value_ex(key, name, reserved, typ, value):
+        w.calls.append(("SetValueEx", key.path, name, typ, value))
+        store[key.path][name] = (value, typ)
+
+    def query_value_ex(key, name):
+        try:
+            value, typ = store[key.path][name]
+        except KeyError:
+            raise FileNotFoundError(name) from None
+        return value, typ
+
+    def delete_value(key, name):
+        w.calls.append(("DeleteValue", key.path, name))
+        if name not in store[key.path]:
+            raise FileNotFoundError(name)
+        del store[key.path][name]
+
+    w.CreateKeyEx = create_key_ex
+    w.OpenKey = open_key
+    w.SetValueEx = set_value_ex
+    w.QueryValueEx = query_value_ex
+    w.DeleteValue = delete_value
+    return w
+
+
+EXE = r"C:\Apps\DesktopCalendar.exe"
+
+
+class AutostartWithFakeWinregTest(unittest.TestCase):
+    """winreg を模擬して、Run キーの読み書きを確かめる。"""
+
+    def setUp(self):
+        self.store: dict = {}
+        self.winreg = _fake_winreg(self.store)
+        for patcher in (mock.patch.object(sys, "platform", "win32"),
+                        mock.patch.dict(sys.modules, {"winreg": self.winreg}),
+                        mock.patch.object(sys, "frozen", True, create=True),
+                        mock.patch.object(sys, "executable", EXE)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.expected = build_command(True, EXE, None)
+
+    def _value(self):
+        return self.store.get(autostart.RUN_KEY, {}).get(autostart.VALUE_NAME)
+
+    def _writes(self):
+        return [c for c in self.winreg.calls if c[0] == "SetValueEx"]
+
+    def test_set_enabled_true_writes_reg_sz_command(self):
+        a = Autostart()
+        self.assertIs(a.is_enabled(), False)
+        a.set_enabled(True)
+        self.assertEqual(self._value(), (self.expected, self.winreg.REG_SZ))
+        self.assertEqual(self._writes(), [("SetValueEx", autostart.RUN_KEY,
+                                           autostart.VALUE_NAME, self.winreg.REG_SZ,
+                                           self.expected)])
+        self.assertIs(a.is_enabled(), True)
+
+    def test_set_enabled_false_deletes_value(self):
+        a = Autostart()
+        a.set_enabled(True)
+        a.set_enabled(False)
+        self.assertIsNone(self._value())
+        self.assertIs(a.is_enabled(), False)
+
+    def test_set_enabled_false_when_value_missing_does_not_raise(self):
+        self.store[autostart.RUN_KEY] = {}
+        Autostart().set_enabled(False)
+        self.assertIn(("DeleteValue", autostart.RUN_KEY, autostart.VALUE_NAME),
+                      self.winreg.calls)
+        self.assertIsNone(self._value())
+
+    def test_set_enabled_false_when_key_missing_does_not_raise(self):
+        Autostart().set_enabled(False)
+        self.assertEqual(self.store, {})
+
+    def test_refresh_rewrites_when_stored_value_differs(self):
+        self.store[autostart.RUN_KEY] = {
+            autostart.VALUE_NAME: ('"D:\\Old\\DesktopCalendar.exe"', self.winreg.REG_SZ)}
+        with self.assertLogs("desktop_calendar.win.autostart", level="INFO"):
+            Autostart().refresh_path_if_enabled()
+        self.assertEqual(self._value(), (self.expected, self.winreg.REG_SZ))
+        self.assertEqual(len(self._writes()), 1)
+
+    def test_refresh_does_nothing_when_value_matches(self):
+        self.store[autostart.RUN_KEY] = {
+            autostart.VALUE_NAME: (self.expected, self.winreg.REG_SZ)}
+        Autostart().refresh_path_if_enabled()
+        self.assertEqual(self._writes(), [])
+
+    def test_refresh_does_nothing_when_disabled(self):
+        self.store[autostart.RUN_KEY] = {}
+        Autostart().refresh_path_if_enabled()
+        self.assertEqual(self._writes(), [])
+        self.assertEqual(self.store, {autostart.RUN_KEY: {}})
+        self.store.clear()  # キー自体が無い場合も
+        Autostart().refresh_path_if_enabled()
+        self.assertEqual(self._writes(), [])
+        self.assertEqual(self.store, {})
 
 
 if __name__ == "__main__":

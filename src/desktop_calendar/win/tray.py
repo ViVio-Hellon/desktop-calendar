@@ -181,9 +181,18 @@ class TrayIcon:
         self._taskbar_created = 0
         self._wndproc = None  # WNDPROC の参照を保持（GC で消えると落ちる）
 
+    @property
+    def icon_visible(self) -> bool:
+        """アイコンがトレイに登録されていれば True（どのスレッドから読んでもよい）。"""
+        with self._lock:
+            return self._icon_added
+
     # --- tkinter スレッドから呼ぶ ---
     def start(self) -> bool:
-        """アイコン登録まで待って結果を返す（最大5秒）。Windows 以外では False。"""
+        """窓とメッセージループが動けば True（最大5秒待つ）。Windows 以外では False。
+
+        アイコン登録（NIM_ADD）に失敗しても窓は残し、TaskbarCreated で登録し直す。
+        """
         if sys.platform != "win32":
             return False
         if self._thread is not None:
@@ -299,7 +308,8 @@ class TrayIcon:
                 return
             if attempt + 1 < ADD_RETRIES:
                 time.sleep(ADD_RETRY_WAIT)
-        raise OSError("Shell_NotifyIconW(NIM_ADD) failed")
+        # ログオン直後などでタスクバーがまだ無い。窓とループは残し、TaskbarCreated を待つ
+        log.warning("Shell_NotifyIconW(NIM_ADD) failed; waiting for TaskbarCreated")
 
     def _load_icon(self) -> tuple[int | None, bool]:
         u = _api().user32

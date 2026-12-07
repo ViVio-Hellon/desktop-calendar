@@ -10,6 +10,8 @@ MUTEX_NAME = "Local\\DesktopCalendar_SingleInstance"
 TRAY_CLASS = "DesktopCalendarTrayWnd"
 WM_APP_SHOW = 0x8001  # WM_APP + 1: 既存インスタンスに「表示して」と頼む
 ERROR_ALREADY_EXISTS = 183
+ERROR_ACCESS_DENIED = 5
+ASFW_ANY = 0xFFFFFFFF  # (DWORD)-1: どのプロセスにも前面化を許す
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +35,8 @@ def _user32():
     u.FindWindowW.restype = wintypes.HWND
     u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     u.PostMessageW.restype = wintypes.BOOL
+    u.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+    u.AllowSetForegroundWindow.restype = wintypes.BOOL
     return u
 
 
@@ -50,6 +54,9 @@ class SingleInstance:
         handle = k.CreateMutexW(None, False, MUTEX_NAME)
         err = ctypes.get_last_error()
         if not handle:
+            if err == ERROR_ACCESS_DENIED:
+                # 別の権限（管理者など）で動く既存インスタンスが持っている
+                return False
             # 判定できないときは起動を妨げない
             log.warning("CreateMutexW failed: error %d", err)
             return True
@@ -76,6 +83,9 @@ class SingleInstance:
             hwnd = u.FindWindowW(TRAY_CLASS, None)
             if not hwnd:
                 return False
+            # 既存インスタンスが自分の窓を前面に出せるよう、前面化の権利を譲る
+            if not u.AllowSetForegroundWindow(ASFW_ANY):
+                log.debug("AllowSetForegroundWindow failed: error %d", ctypes.get_last_error())
             return bool(u.PostMessageW(hwnd, WM_APP_SHOW, 0, 0))
         except Exception:
             log.exception("notify_existing failed")
