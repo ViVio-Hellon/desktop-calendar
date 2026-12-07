@@ -32,8 +32,13 @@ class DayPanel(tk.Frame):
         style = ttk.Style(self)
         style.configure("Day.Treeview", font=fonts["day"], rowheight=22, background=theme.BG,
                         fieldbackground=theme.BG, foreground=theme.INK, borderwidth=0)
-        self.tree = ttk.Treeview(self.body, show="", columns=("time", "title"),
+        style.map("Day.Treeview", background=[("selected", theme.SELECTED_ROW_BG)],
+                  foreground=[("selected", theme.INK)])
+        self.list_frame = tk.Frame(self.body, bg=theme.BG)
+        self.tree = ttk.Treeview(self.list_frame, show="", columns=("time", "title"),
                                  selectmode="browse", height=3, style="Day.Treeview")
+        self.scroll = ttk.Scrollbar(self.list_frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=self.scroll.set)
         self.tree.column("time", width=48, stretch=False, anchor="w")
         self.tree.column("title", width=120, stretch=True, anchor="w")
         self.empty_label = tk.Label(self.body, text=EMPTY_TEXT, bg=theme.BG, fg=theme.OTHER_INK,
@@ -51,11 +56,13 @@ class DayPanel(tk.Frame):
         self.heading.configure(text=panel_heading(d, holiday))
         self.tree.delete(*self.tree.get_children())
         if not rows:
-            self.tree.pack_forget()
+            self.list_frame.pack_forget()
             self.empty_label.pack(fill="x", pady=4)
             return
         self.empty_label.pack_forget()
-        self.tree.pack(fill="both", expand=True)
+        self.list_frame.pack(fill="both", expand=True)
+        self.scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
         for rid, start, title in rows:
             self.tree.insert("", "end", iid=str(rid), values=(time_label(start), title))
 

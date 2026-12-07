@@ -58,6 +58,15 @@ class CalendarViewTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(self.activated, [date(2026, 12, 10)])
 
+    def test_number_y_same_for_marked_and_unmarked(self):
+        self._show()
+        def num_y(d):
+            tag = f"cell_{d.isoformat()}"
+            for i in self.v.canvas.find_withtag(tag):
+                if self.v.canvas.type(i) == "text":
+                    return self.v.canvas.coords(i)[1]
+        self.assertEqual(num_y(date(2026, 12, 7)), num_y(date(2026, 12, 8)))
+
     def test_cells_follow_resize(self):
         self._show()
         x0, y0 = self.v.cell_center(date(2026, 12, 31))
@@ -103,6 +112,12 @@ class DayPanelTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(self.edited, [3])
         self.assertEqual(self.deleted, [3])
+
+    def test_three_rows_in_small_panel_have_scrollbar(self):
+        self.p.show(date(2026, 12, 22), "", [(7, "13:00", "a"), (8, "15:00", "b"), (9, "16:30", "c")])
+        self.root.update()
+        self.assertEqual(self.p.row_ids(), [7, 8, 9])
+        self.assertTrue(self.p.scroll.winfo_ismapped())
 
     def test_add_button(self):
         self.p.add_btn.invoke()

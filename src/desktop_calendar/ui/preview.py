@@ -27,7 +27,7 @@ def main() -> None:
     root.geometry("260x430")
     root.minsize(220, 360)
     root.configure(bg=theme.BG)
-    today = date.today()
+    today = date(2026, 12, 7)  # 再現性のため固定
     state = {"y": 2026, "m": 12, "sel": date(2026, 12, 7)}
 
     def refresh() -> None:

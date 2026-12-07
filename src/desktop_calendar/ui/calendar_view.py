@@ -111,7 +111,7 @@ class CalendarView(tk.Frame):
                     cv.create_rectangle(x0, y0, x1, y1, fill=theme.SELECTED_BG,
                                         outline="", tags=("cell", tag, "selected"))
                 is_today = d == st["today"] and cell.in_month
-                num_y = cy - 3 if d in st["marked"] else cy
+                num_y = cy - 3  # 予定の有無に関わらず固定（点の領域を常に確保）
                 if is_today:
                     dia = min(x1 - x0, y1 - y0, _TODAY_MAX / 0.8) * 0.8
                     dia = min(dia, _TODAY_MAX)
@@ -123,8 +123,7 @@ class CalendarView(tk.Frame):
                     fg, font = theme.day_fg(tone, cell.in_month), self._fonts["day"]
                 cv.create_text(cx, num_y, text=str(d.day), fill=fg, font=font, tags=("cell", tag))
                 if d in st["marked"]:
-                    dy = num_y + 14 if is_today else num_y + 12
-                    dy = min(dy, y1 - _DOT_D / 2 - 1)
+                    dy = min(num_y + 14, y1 - _DOT_D / 2 - 1)
                     cv.create_oval(cx - _DOT_D / 2, dy - _DOT_D / 2, cx + _DOT_D / 2, dy + _DOT_D / 2,
                                    fill=theme.DOT, outline="", tags=("cell", tag, "dot"))
         cv.create_line(0, _HEAD_H, w, _HEAD_H, fill=theme.RULE, tags=("rule",))
