@@ -38,8 +38,8 @@ def parse_time(text: str) -> str | None:
     return f"{int(m[1]):02d}:{m[2]}"
 
 
-def validate_event(title: str, event_date: str | date, start_time: str | None,
-                   memo: str) -> tuple[str, date, str | None, str]:
+def check_title(title: str) -> str:
+    """前後空白を除いた予定名を返す。不正なら ValidationError。"""
     if not isinstance(title, str):
         raise ValidationError("title", "予定名を入力してください")
     title = title.strip()
@@ -47,6 +47,18 @@ def validate_event(title: str, event_date: str | date, start_time: str | None,
         raise ValidationError("title", "予定名を入力してください")
     if len(title) > TITLE_MAX:
         raise ValidationError("title", "予定名は100文字以内にしてください")
+    return title
+
+
+def check_memo(memo: str) -> str:
+    if not isinstance(memo, str) or len(memo) > MEMO_MAX:
+        raise ValidationError("memo", "メモは1000文字以内にしてください")
+    return memo
+
+
+def validate_event(title: str, event_date: str | date, start_time: str | None,
+                   memo: str) -> tuple[str, date, str | None, str]:
+    title = check_title(title)
     if isinstance(event_date, datetime):
         d = event_date.date()
     elif isinstance(event_date, date):
@@ -56,6 +68,5 @@ def validate_event(title: str, event_date: str | date, start_time: str | None,
     else:
         raise ValidationError("date", "日付は 2026-12-07 の形式で入力してください")
     t = parse_time(start_time) if start_time else None
-    if not isinstance(memo, str) or len(memo) > MEMO_MAX:
-        raise ValidationError("memo", "メモは1000文字以内にしてください")
+    memo = check_memo(memo)
     return title, d, t, memo

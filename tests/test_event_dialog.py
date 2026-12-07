@@ -3,7 +3,7 @@ import tkinter as tk
 from datetime import date
 
 from tests.ui_support import make_root
-from desktop_calendar.ui.event_dialog import EventDialog
+from desktop_calendar.ui.event_dialog import EventDialog, ask_event
 
 
 class EventDialogTests(unittest.TestCase):
@@ -112,6 +112,31 @@ class EventDialogTests(unittest.TestCase):
         self.assertGreaterEqual(d.winfo_y(), 0)
         self.assertLessEqual(d.winfo_x() + d.winfo_width(), d.winfo_screenwidth())
         self.assertLessEqual(d.winfo_y() + d.winfo_height(), d.winfo_screenheight())
+
+    def test_delete_returns_original_values(self):
+        d = self._make(editing=True, title="元", event_date=date(2026, 3, 5),
+                       start_time="10:00", memo="m")
+        self._fill(d, title="変更", dt="bad", tm="zz", memo="n")
+        d.request_delete()
+        r = d.result
+        self.assertEqual((r.action, r.title, r.event_date, r.start_time, r.memo),
+                         ("delete", "元", date(2026, 3, 5), "10:00", "m"))
+
+    def _find_dialog(self):
+        return [w for w in self.root.winfo_children() if isinstance(w, EventDialog)][0]
+
+    def test_ask_event_cancel(self):
+        self.root.after(100, lambda: self._find_dialog().cancel())
+        self.assertIsNone(ask_event(self.root, event_date=date(2026, 12, 7)))
+
+    def test_ask_event_save(self):
+        def go():
+            d = self._find_dialog()
+            self._fill(d, title="予定")
+            d.save()
+        self.root.after(100, go)
+        r = ask_event(self.root, event_date=date(2026, 12, 7))
+        self.assertEqual((r.action, r.title), ("save", "予定"))
 
 
 if __name__ == "__main__":

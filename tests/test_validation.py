@@ -2,7 +2,7 @@ import unittest
 from datetime import date
 
 from desktop_calendar.core.validation import (
-    ValidationError, parse_date, parse_time, validate_event)
+    ValidationError, check_memo, check_title, parse_date, parse_time, validate_event)
 
 TIME_MSG = "時刻は 9:00 や 18:30 の形式で入力してください"
 
@@ -54,6 +54,15 @@ class ValidationTest(unittest.TestCase):
                            validate_event, None, date(2026, 12, 7), None, "")
         self.assertInvalid("memo", "メモは1000文字以内にしてください",
                            validate_event, "a", date(2026, 12, 7), None, None)
+
+    def test_check_title(self):
+        self.assertEqual(check_title("  a "), "a")
+        self.assertInvalid("title", "予定名を入力してください", check_title, " ")
+        self.assertInvalid("title", "予定名は100文字以内にしてください", check_title, "x" * 101)
+
+    def test_check_memo(self):
+        self.assertEqual(check_memo("m"), "m")
+        self.assertInvalid("memo", "メモは1000文字以内にしてください", check_memo, "x" * 1001)
 
 
 if __name__ == "__main__":

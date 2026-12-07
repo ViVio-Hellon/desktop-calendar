@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from desktop_calendar.core.validation import (
-    MEMO_MAX, TITLE_MAX, ValidationError, parse_date, parse_time, validate_event)
+    ValidationError, check_memo, check_title, parse_date, parse_time, validate_event)
 from desktop_calendar.ui import theme
 
 
@@ -24,6 +24,7 @@ class EventDialog(tk.Toplevel):
                  start_time: str | None = None, memo: str = "", editing: bool = False):
         super().__init__(master, bg=theme.BG)
         self.result: DialogResult | None = None
+        self._orig = (title, event_date, start_time, memo)
         self._master = master
         self.title("予定の編集" if editing else "予定の追加")
         self.transient(master)
@@ -110,15 +111,10 @@ class EventDialog(tk.Toplevel):
             except ValidationError as e:
                 errs[e.field] = e.message
 
-        t = title.strip()
-        if not t:
-            errs["title"] = "予定名を入力してください"
-        elif len(t) > TITLE_MAX:
-            errs["title"] = f"予定名は{TITLE_MAX}文字以内にしてください"
+        check(lambda: check_title(title))
         check(lambda: parse_date(dt))
         check(lambda: parse_time(tm))
-        if len(memo) > MEMO_MAX:
-            errs["memo"] = f"メモは{MEMO_MAX}文字以内にしてください"
+        check(lambda: check_memo(memo))
         for k, v in errs.items():
             self._set_error(k, v)
         if any(errs.values()):
@@ -137,17 +133,17 @@ class EventDialog(tk.Toplevel):
         self.destroy()
 
     def request_delete(self) -> None:
-        title, dt, tm, memo = self._values()
-        try:
-            d = parse_date(dt)
-        except ValidationError:
-            d = date.today()
-        self.result = DialogResult("delete", title.strip(), d, tm.strip() or None, memo)
+        t, d, st, m = self._orig
+        self.result = DialogResult("delete", t, d, st, m)
         self.destroy()
 
 
 def ask_event(master, **kwargs) -> DialogResult | None:
     dialog = EventDialog(master, **kwargs)
-    dialog.grab_set()
+    dialog.wait_visibility()
+    try:
+        dialog.grab_set()
+    except tk.TclError:
+        pass  # グラブできなくても動作は続ける
     master.wait_window(dialog)
     return dialog.result
