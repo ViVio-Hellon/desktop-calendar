@@ -4,8 +4,13 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
+from desktop_calendar.core.calendar_grid import MAX_YEAR, MIN_YEAR, grid_range, grid_start
+
 TITLE_MAX = 100
 MEMO_MAX = 1000
+# 画面で表示できる日付の範囲（端の月の格子に薄く出る前後月の日を含む）
+DATE_MIN = grid_start(MIN_YEAR, 1)
+DATE_MAX = grid_range(MAX_YEAR, 12)[1]
 
 _DATE_RE = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
 _TIME_RE = re.compile(r"^(\d{1,2}):(\d{2})$")
@@ -23,9 +28,18 @@ def parse_date(text: str) -> date:
     if not m:
         raise ValidationError("date", "日付は 2026-12-07 の形式で入力してください")
     try:
-        return date(int(m[1]), int(m[2]), int(m[3]))
+        d = date(int(m[1]), int(m[2]), int(m[3]))
     except ValueError:
         raise ValidationError("date", "存在しない日付です") from None
+    return check_date_range(d)
+
+
+def check_date_range(d: date) -> date:
+    """表示できない日付の予定は開けなくなるため受け付けない。"""
+    if not DATE_MIN <= d <= DATE_MAX:
+        raise ValidationError(
+            "date", f"日付は {MIN_YEAR}年から{MAX_YEAR}年までの範囲で入力してください")
+    return d
 
 
 def parse_time(text: str) -> str | None:
@@ -60,9 +74,9 @@ def validate_event(title: str, event_date: str | date, start_time: str | None,
                    memo: str) -> tuple[str, date, str | None, str]:
     title = check_title(title)
     if isinstance(event_date, datetime):
-        d = event_date.date()
+        d = check_date_range(event_date.date())
     elif isinstance(event_date, date):
-        d = event_date
+        d = check_date_range(event_date)
     elif isinstance(event_date, str):
         d = parse_date(event_date)
     else:

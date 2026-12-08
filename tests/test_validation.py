@@ -32,6 +32,17 @@ class ValidationTest(unittest.TestCase):
         self.assertInvalid("date", "日付は 2026-12-07 の形式で入力してください",
                            parse_date, "12/7")
 
+    def test_date_outside_displayable_range(self):
+        """表示できる範囲（2000年1月の格子の左上〜2100年12月の格子の右下）だけ受け付ける。"""
+        msg = "日付は 2000年から2100年までの範囲で入力してください"
+        self.assertEqual(parse_date("1999-12-26"), date(1999, 12, 26))  # 2000年1月の格子の左上
+        self.assertEqual(parse_date("2101-01-08"), date(2101, 1, 8))    # 2100年12月の格子の右下
+        for bad in ("1999-12-25", "2101-01-09", "1026-12-07", "0001-01-01", "9999-12-31"):
+            self.assertInvalid("date", msg, parse_date, bad)
+        self.assertInvalid("date", msg, validate_event, "a", date(1026, 12, 7), None, "")
+        self.assertInvalid("date", msg, validate_event, "a", "2101/1/9", None, "")
+        self.assertEqual(validate_event("a", date(2101, 1, 8), None, "")[1], date(2101, 1, 8))
+
     def test_time(self):
         self.assertEqual(parse_time("9:00"), "09:00")
         self.assertIsNone(parse_time(""))
