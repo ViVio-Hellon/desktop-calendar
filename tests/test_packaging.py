@@ -5,6 +5,7 @@ packaging/ はパッケージではない（PyPI の packaging と名前がぶ�
 from __future__ import annotations
 
 import contextlib
+import gc
 import importlib.util
 import io
 import re
@@ -30,6 +31,9 @@ def _load(name: str):
 
 
 def _run_script(name: str, *args: str) -> subprocess.CompletedProcess:
+    # Windows の capture_output は読み取り用スレッドを使う。前のテストの Tk の残骸が
+    # そのスレッドで回収されると Tcl が落ちる（Tcl_AsyncDelete）ので、先に回収する。
+    gc.collect()
     return subprocess.run([sys.executable, str(PACKAGING / f"{name}.py"), *args],
                           capture_output=True, text=True, encoding="utf-8", cwd=REPO)
 
