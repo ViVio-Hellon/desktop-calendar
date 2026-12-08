@@ -5,7 +5,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE events (
@@ -15,9 +15,17 @@ CREATE TABLE events (
     start_time  TEXT,
     memo        TEXT    NOT NULL DEFAULT '',
     created_at  TEXT    NOT NULL,
-    updated_at  TEXT    NOT NULL
+    updated_at  TEXT    NOT NULL,
+    origin      TEXT    NOT NULL DEFAULT 'local',
+    source_key  TEXT,
+    source_hash TEXT,
+    end_date    TEXT,
+    end_time    TEXT
 );
 CREATE INDEX idx_events_date ON events(event_date);
+CREATE INDEX idx_events_end ON events(end_date);
+CREATE UNIQUE INDEX idx_events_source ON events(source_key);
+CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -33,7 +41,9 @@ class DatabaseUnavailable(DatabaseError):
     """ロック・開けない・権限・新しい版のデータ（隔離してはいけない）。"""
 
 
-_COLUMNS = ["id", "title", "event_date", "start_time", "memo", "created_at", "updated_at"]
+V1_COLUMNS = ["id", "title", "event_date", "start_time", "memo", "created_at", "updated_at"]
+_COLUMNS = V1_COLUMNS + ["origin", "source_key", "source_hash", "end_date", "end_time"]
+_COLUMNS_BY_VERSION = {1: V1_COLUMNS, SCHEMA_VERSION: _COLUMNS}
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -58,7 +68,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
                 raise
         else:
             cols = [r[1] for r in conn.execute("PRAGMA table_info(events)")]
-            if version != SCHEMA_VERSION or cols != _COLUMNS:
+            # v1 は受け付ける（移行は recovery.open_with_recovery が行う）
+            if cols != _COLUMNS_BY_VERSION.get(version):
                 raise DatabaseCorrupt("unexpected database structure")
         return conn
     except DatabaseError:

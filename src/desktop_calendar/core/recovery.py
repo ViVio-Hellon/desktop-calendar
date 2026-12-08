@@ -9,6 +9,7 @@ from datetime import datetime
 from desktop_calendar.core import backup as backup_mod
 from desktop_calendar.core.backup import BackupInfo
 from desktop_calendar.core.database import DatabaseCorrupt, DatabaseError, connect, quarantine
+from desktop_calendar.core.migration import migrate_to_v2, needs_migration
 from desktop_calendar.win.paths import AppPaths
 
 log = logging.getLogger(__name__)
@@ -18,7 +19,7 @@ def open_with_recovery(paths: AppPaths, *, ask_restore: Callable[[BackupInfo], b
                        inform: Callable[[str], None],
                        now: Callable[[], datetime] = datetime.now) -> sqlite3.Connection:
     try:
-        return connect(paths.db)
+        return _migrated(connect(paths.db), paths, now)
     except DatabaseCorrupt as exc:
         log.error("database corrupt: %s", exc)
     # DatabaseUnavailable はここに来ない（隔離せず呼び出し側へ伝播）
@@ -38,4 +39,16 @@ def open_with_recovery(paths: AppPaths, *, ask_restore: Callable[[BackupInfo], b
             inform("バックアップから復元できませんでした。空の状態で起動します。")
     else:
         log.info("user declined restore; starting empty")
-    return connect(paths.db)
+    return _migrated(connect(paths.db), paths, now)
+
+
+def _migrated(conn: sqlite3.Connection, paths: AppPaths,
+              now: Callable[[], datetime]) -> sqlite3.Connection:
+    """v1 なら v2 へ移行する。失敗は DatabaseUnavailable（隔離しない）。"""
+    try:
+        if needs_migration(conn):
+            migrate_to_v2(conn, paths.backup_dir, now())
+    except BaseException:
+        conn.close()
+        raise
+    return conn
