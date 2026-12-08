@@ -141,13 +141,31 @@ class SpecTest(unittest.TestCase):
 
 
 class RequirementsBuildTest(unittest.TestCase):
-    def test_requirements_build_pinned(self) -> None:
+    def _entries(self) -> list[str]:
         text = (PACKAGING / "requirements-build.txt").read_text(encoding="utf-8")
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        self.assertTrue(lines)
-        for line in lines:
-            self.assertRegex(line, r"^[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+$")
-        self.assertTrue(any(line.lower().startswith("pyinstaller==6.") for line in lines))
+        body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        return [e.strip() for e in body.replace("\\\n", " ").splitlines() if e.strip()]
+
+    def test_requirements_build_pinned_with_hashes(self) -> None:
+        """全部品を版とハッシュで固定（ビルドに使う部品の差し替えを防ぐ）。"""
+        entries = self._entries()
+        self.assertTrue(entries)
+        for e in entries:
+            self.assertRegex(e, r"^[a-z0-9][a-z0-9._-]*==[0-9][0-9A-Za-z.]*\s+--hash=sha256:[0-9a-f]{64}$")
+        names = {e.split("==")[0] for e in entries}
+        self.assertTrue(any(e.startswith("pyinstaller==6.") for e in entries))
+        # PyInstaller が Windows で使う部品が漏れなくあること（--require-hashes は漏れを失敗にする）
+        self.assertLessEqual({"altgraph", "packaging", "pefile", "pyinstaller-hooks-contrib",
+                              "pywin32-ctypes", "setuptools"}, names)
+
+    def test_workflows_install_with_hashes_and_pin_actions(self) -> None:
+        wf = REPO / ".github" / "workflows"
+        for name in ("release.yml", "test.yml"):
+            text = (wf / name).read_text(encoding="utf-8")
+            for m in re.finditer(r"uses:\s*(\S+)", text):
+                self.assertRegex(m.group(1), r"@[0-9a-f]{40}$", f"{name}: {m.group(1)}")
+        release = (wf / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("--require-hashes", release)
 
 
 class SmokeScriptTest(unittest.TestCase):

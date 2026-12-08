@@ -104,3 +104,14 @@ Windows でしか確認できない項目（トレイ・自動起動・常に手
 - `requirements.md` : 要件・仕様の記録（進捗表あり）
 - `docs/superpowers/specs/` : 設計書
 - `docs/superpowers/plans/` : 実装計画
+
+## ビルド用の部品の更新
+
+`packaging/requirements-build.txt` は PyInstaller と関連部品を版とハッシュで固定しています。更新するときは、Linux などで次を実行し、できた wheel の sha256 で書き直します（`pefile` と `pywin32-ctypes` は Windows 用の部品なので個別に取得します）。
+
+```
+pip download pyinstaller==<新しい版> --platform win_amd64 --python-version 3.12 --only-binary=:all: -d whl
+pip download pefile pywin32-ctypes --platform win_amd64 --python-version 3.12 --only-binary=:all: --no-deps -d whl
+```
+
+`.github/workflows/` の `uses:` も、タグではなく commit の SHA で固定しています（行末のコメントが元のタグ）。

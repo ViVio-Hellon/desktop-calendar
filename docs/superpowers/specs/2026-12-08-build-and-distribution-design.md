@@ -52,7 +52,7 @@ desktop-calendar/
     release.yml              タグ v* と手動実行: テスト → ビルド → EXE起動確認 → zip → Release
   packaging/                 （build/ は .gitignore 済みで PyInstaller の作業場所とぶつかるため別名にする）
     DesktopCalendar.spec     PyInstaller 設定（onedir, windowed, アイコン, assets 同梱）。入口は既存の run.pyw、pathex に src
-    requirements-build.txt   pyinstaller==<実装時点の最新 6.x を固定>（Actions 専用。実行時の依存ではない）
+    requirements-build.txt   PyInstaller と関連部品すべてを版と sha256 ハッシュで固定（Actions 専用。実行時の依存ではない）
     smoke_test.ps1           ビルドした EXE を実際に起動して確かめるスクリプト
     README.txt               zip に同梱する利用者向けの説明（日本語本文）
     make_zip.py              配布 zip を作る（標準ライブラリ zipfile）
@@ -110,7 +110,7 @@ DesktopCalendar-0.1.0.zip
 **release.yml**（タグ `v*` の push と手動実行 workflow_dispatch）
 1. checkout → setup-python `3.12`（3.12 系の最新パッチ。利用者のソース実行と同じ系列）→ タグと `__version__` の一致確認（手動実行時は省略。zip 名は同じく `__version__` から作る）
 2. 全テスト（test.yml と同じ）
-3. `pip install -r packaging/requirements-build.txt` → `pyinstaller --workpath <一時> --distpath dist packaging/DesktopCalendar.spec`
+3. `pip install --require-hashes --only-binary=:all: -r packaging/requirements-build.txt`（ハッシュの合わない部品は入れない。Actions の部品も commit の SHA で固定） → `pyinstaller --workpath <一時> --distpath dist packaging/DesktopCalendar.spec`
 4. **EXE 起動確認**（`packaging/smoke_test.ps1`）: `DESKTOP_CALENDAR_HOME` を一時フォルダにして `DesktopCalendar.exe` を起動 → 最大20秒待って `calendar.db`・`backup\` の当日分・`logs\app.log` ができ、ログに `start (version <版数>)` があり、プロセスが生きていることを確認 → 強制終了。もう一度起動して、ログに2回目の `start` が出て生きていること（既存 DB を開き直せる）を確認 → 強制終了。`settings.json` は窓操作や終了時に書かれるため、ここでは確認しない [設計者判断]
    - 起動確認が失敗したらリリースしない（環境のせいでも止める）。GitHub の Windows ランナーは対話デスクトップで tkinter が動く前提。動かないと分かったら設計を見直す
    - CI 機には常駐中のアプリが無いので、実際の名前のままで起動する。手元で動かすときはアプリを終了してから（README に書く）
