@@ -102,11 +102,8 @@ class CalendarApp:
         root.bind("<Next>", lambda e: self.shift_month(1))
         root.bind("<Home>", lambda e: self.go_today())
 
-        if not settings.visible and services.tray_available:
-            root.withdraw()
-        else:
-            settings.visible = True
-            root.deiconify()
+        settings.visible = True  # 起動したら必ず窓を出す（前回トレイに隠したままでも）
+        root.deiconify()
         self.refresh()
         self._sync_tray_checks()
         self._rollover_job = root.after(ROLLOVER_MS, self.check_date_rollover)
@@ -216,10 +213,8 @@ class CalendarApp:
             self.show_window()
 
     def on_close(self) -> None:
-        if self.services.tray_available:
-            self.hide_window()
-        else:
-            self.quit()
+        """✕ は完全に終了する（トレイに残さない）。隠すのはトレイのアイコンから。"""
+        self.quit()
 
     def set_topmost(self, on: bool) -> None:
         self.root.attributes("-topmost", on)

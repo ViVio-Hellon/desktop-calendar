@@ -142,6 +142,7 @@ class MainTestBase(unittest.TestCase):
         self.mainloop_calls = 0
         self.messagebox = mock.Mock()
         self.messagebox.askyesno.return_value = True
+        self.native_errors = []
         test = self
 
         def fake_mainloop(root, n=0):
@@ -155,6 +156,8 @@ class MainTestBase(unittest.TestCase):
                   mock.patch.object(main_mod, "TrayIcon",
                                     lambda on_command, **kw: FakeTray(self, on_command, **kw)),
                   mock.patch.object(main_mod, "messagebox", self.messagebox),
+                  mock.patch.object(main_mod, "native_error_box",
+                                    lambda title, msg: self.native_errors.append((title, msg)) or True),
                   mock.patch.object(tk.Tk, "mainloop", fake_mainloop)):
             p.start()
             self.addCleanup(p.stop)
@@ -347,12 +350,37 @@ class TestMainErrors(MainTestBase):
         self.assertIn("RuntimeError: boom", text)
         self.assertIn("Traceback", text)
 
-    def test_error_dialog_failure_is_only_logged(self):
+    def test_error_dialog_failure_falls_back_to_native_box(self):
+        """Tk でエラー画面を出せないとき（Tk の部品が無いなど）も、Windows 標準の画面で知らせる。"""
         self.messagebox.showerror.side_effect = tk.TclError("no display")
         with mock.patch.object(main_mod, "CalendarApp", side_effect=RuntimeError("boom")):
             self.assertEqual(self.run_main(), 1)
         self.assertIn("RuntimeError: boom", self.log_text())
+        self.assertIn("could not show the error dialog", self.log_text())
         self.assertEqual(self.instance.released, 1)
+        self.assertEqual(len(self.native_errors), 1)
+        title, message = self.native_errors[0]
+        self.assertEqual(title, main_mod.APP_TITLE)
+        self.assertIn(str(self.log_path), message)
+
+    def test_tk_unusable_at_start_shows_native_box(self):
+        """tk.Tk() 自体が失敗しても（実機で起きた Tk の部品欠け）、黙って終わらない。"""
+        with mock.patch.object(main_mod.tk, "Tk", side_effect=tk.TclError("Can't find a usable tk.tcl")):
+            self.assertEqual(self.run_main(), 1)
+        self.assertIn("usable tk.tcl", self.log_text())
+        self.assertEqual(len(self.native_errors), 1)
+        self.assertEqual(self.instance.released, 1)
+
+    def test_native_box_failure_is_only_logged(self):
+        self.messagebox.showerror.side_effect = tk.TclError("no display")
+
+        def broken(title, msg):
+            raise OSError("no user32")
+
+        with mock.patch.object(main_mod, "native_error_box", broken), \
+             mock.patch.object(main_mod, "CalendarApp", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.run_main(), 1)
+        self.assertIn("could not show the native error box", self.log_text())
 
     def test_tk_callback_exception_logged_and_shown(self):
         def raise_in_callback(root):

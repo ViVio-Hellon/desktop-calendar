@@ -312,21 +312,25 @@ class WindowTests(AppTestBase):
         with self.assertRaises(tk.TclError):
             self.root.winfo_exists()
 
-    def test_close_with_tray_hides(self):
+    def test_close_with_tray_quits(self):
+        """✕ はトレイがあっても完全に終了する（トレイに残さない）。"""
         app = self.make_app(tray=True)
-        app.on_close()
-        self.assertEqual(self.root.state(), "withdrawn")
-        self.assertIs(app.settings.visible, False)
-        self.assertIs(load_settings(self.paths.settings).visible, False)
+        with mock.patch.object(app, "quit", wraps=app.quit) as q:
+            app.on_close()
+        q.assert_called_once_with()
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
 
-    def test_wm_delete_window_calls_on_close(self):
-        app = self.make_app(tray=True)
+    def test_wm_delete_window_quits(self):
+        self.make_app(tray=True)
         self.root.tk.call(self.root.protocol("WM_DELETE_WINDOW"))
-        self.assertEqual(self.root.state(), "withdrawn")
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
 
-    def test_start_hidden_only_with_tray(self):
+    def test_start_shown_even_if_hidden_before(self):
+        """前回トレイに隠したまま終わっても、起動したら必ず窓を出す。"""
         self.make_app(Settings(visible=False), tray=True)
-        self.assertEqual(self.root.state(), "withdrawn")
+        self.assertEqual(self.root.state(), "normal")
 
     def test_start_shown_without_tray_even_if_hidden_before(self):
         self.make_app(Settings(visible=False), tray=False)

@@ -20,6 +20,7 @@ from desktop_calendar.win.autostart import Autostart
 from desktop_calendar.win.dpi import enable_dpi_awareness
 from desktop_calendar.win.foreground import bring_to_front
 from desktop_calendar.win.monitors import get_monitors
+from desktop_calendar.win.msgbox import native_error_box
 from desktop_calendar.win.paths import app_paths, resource_path
 from desktop_calendar.win.single_instance import SingleInstance
 from desktop_calendar.win.tray import CommandPump, TrayIcon
@@ -56,7 +57,8 @@ class _Session:
         return ERROR_MESSAGE.format(log_path=self.log_path)
 
     def show_error(self, message: str) -> None:
-        """エラーを知らせる。表示できなければログだけ。表示中に重ねて出さない。"""
+        """エラーを知らせる。Tk で出せなければ Windows 標準の画面で、それも無理ならログだけ。
+        表示中に重ねて出さない。"""
         if self._showing_error:
             return
         self._showing_error = True
@@ -68,6 +70,10 @@ class _Session:
             messagebox.showerror(APP_TITLE, message)
         except Exception:
             log.exception("could not show the error dialog")
+            try:
+                native_error_box(APP_TITLE, message)
+            except Exception:
+                log.exception("could not show the native error box")
         finally:
             self._showing_error = False
             if temp_root is not None:
