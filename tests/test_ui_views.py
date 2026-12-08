@@ -58,6 +58,23 @@ class CalendarViewTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(self.activated, [date(2026, 12, 10)])
 
+    def test_double_click_on_other_month_cell_activates_clicked_date(self):
+        """1回目のクリックで月が変わって格子が描き直されても、押した日付で開く。"""
+        def select(d):
+            self.picked.append(d)
+            self.v.show(d.year, d.month, selected=d, today=date(2026, 12, 7),
+                        marked=set(), holidays={})
+
+        self.v._on_select = select
+        self._show()
+        target = date(2027, 1, 2)  # 2026年12月の格子の最下段（薄い日）
+        x, y = self.v.cell_center(target)
+        for ev in ("<Button-1>", "<ButtonRelease-1>", "<Button-1>", "<ButtonRelease-1>"):
+            self.v.canvas.event_generate(ev, x=x, y=y)
+            self.root.update()
+        self.assertEqual(self.picked, [target])
+        self.assertEqual(self.activated, [target])
+
     def test_number_y_same_for_marked_and_unmarked(self):
         self._show()
         def num_y(d):

@@ -7,7 +7,7 @@ from tkinter import ttk
 from typing import Callable
 
 from desktop_calendar.core.calendar_grid import can_shift, day_tone, month_grid
-from desktop_calendar.core.formatting import WEEKDAYS_JA, month_title
+from desktop_calendar.core.formatting import month_title
 from desktop_calendar.ui import theme
 
 _WEEK_HEAD = ("日", "月", "火", "水", "木", "金", "土")
@@ -26,6 +26,9 @@ class CalendarView(tk.Frame):
         self._fonts = theme.fonts(self)
         self._state: dict | None = None
         self._cells: list[list] = []
+        # 1回目のクリックで押した日付。選択で月が変わると格子が描き直されるため、
+        # ダブルクリックは座標ではなくこれを使う
+        self._clicked: date | None = None
 
         head = tk.Frame(self, bg=theme.BG)
         head.pack(fill="x", padx=4, pady=(4, 2))
@@ -81,11 +84,14 @@ class CalendarView(tk.Frame):
 
     def _click(self, e) -> None:
         d = self._date_at(e.x, e.y)
+        self._clicked = d
         if d is not None:
             self._on_select(d)
 
     def _double(self, e) -> None:
-        d = self._date_at(e.x, e.y)
+        d, self._clicked = self._clicked, None
+        if d is None:
+            d = self._date_at(e.x, e.y)
         if d is not None:
             self._on_activate(d)
 
