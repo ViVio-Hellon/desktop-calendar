@@ -71,6 +71,15 @@ def _fetch_error_text(exc: Exception) -> str:
     return "Googleカレンダーから取得できませんでした。"
 
 
+def _fetch_worker(service, index, out: queue.Queue) -> None:
+    """別スレッド: 取得・解析だけ。DB・Tk には触れず、結果はキューで返す。"""
+    try:
+        out.put(("ok", service.prepare(index)))
+    except Exception as exc:  # 画面側で文言に直す
+        exc.__traceback__ = None  # フレーム（と中の参照）を残さない
+        out.put(("error", exc))
+
+
 class AutostartLike(Protocol):
     def is_enabled(self) -> bool: ...
 
@@ -120,6 +129,7 @@ class CalendarApp:
         self._quit_after_fetch = False
         self._fetch_queue: queue.Queue = queue.Queue()
         self._fetch_job: str | None = None
+        self._fetch_thread: threading.Thread | None = None
         self._save_job: str | None = None
         self._rollover_job: str | None = None
         self._closed = False
@@ -398,15 +408,11 @@ class CalendarApp:
         self.fetching = True
         self.fetch_button.configure(text=FETCHING_LABEL, state="disabled")
         index = self.repo.google_index()  # DB は画面側のスレッドでだけ読む
-        out = self._fetch_queue
-
-        def work():
-            try:
-                out.put(("ok", self.ical.prepare(index)))
-            except Exception as exc:  # 画面側で文言に直す
-                out.put(("error", exc))
-
-        threading.Thread(target=work, name="ical-fetch", daemon=True).start()
+        # スレッドには画面の部品を渡さない（最後の参照が別スレッドで消えると Tcl が落ちる）
+        self._fetch_thread = threading.Thread(
+            target=_fetch_worker, args=(self.ical, index, self._fetch_queue),
+            name="ical-fetch", daemon=True)
+        self._fetch_thread.start()
         self._fetch_job = self.root.after(FETCH_POLL_MS, self._poll_fetch)
 
     def _poll_fetch(self) -> None:

@@ -348,6 +348,8 @@ class TestMainIcal(MainTestBase):
         with mock.patch.object(main_mod, "CalendarApp", capture), \
                 self._fetch_patch(lambda url, **kw: gate.wait(5) and ""):
             self.assertEqual(self.run_main(), 0)
+            gate.set()
+            built[0]._fetch_thread.join(5)
         self.assertTrue(built[0]._closed)
         self.assertEqual(self.instance.released, 1)
         self.assertTrue((self.home / "settings.json").exists())

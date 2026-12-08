@@ -98,6 +98,11 @@ class AppTestBase(unittest.TestCase):
         self.results = []
 
     def tearDown(self):
+        if self.fetch_gate is not None:
+            self.fetch_gate.set()
+        thread = getattr(self.app, "_fetch_thread", None)
+        if thread is not None:
+            thread.join(5)  # 取得スレッドを終えてから Tk を壊す
         if self.app is not None:
             self.app.conn.close()
         self.conn.close()
@@ -828,6 +833,25 @@ class IcalFetchTests(AppTestBase):
             self.root.update()
             time.sleep(0.01)
         self.assertFalse(app.fetching)
+
+    def test_worker_thread_holds_no_tk_objects(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        started = []
+        real = threading.Thread
+
+        def spy(*a, **kw):
+            started.append(kw)
+            return real(*a, **kw)
+
+        with mock.patch("desktop_calendar.app.threading.Thread", spy):
+            app.start_fetch()
+        self.wait_fetch(app)
+        kw = started[0]
+        self.assertIsNone(getattr(kw["target"], "__closure__", None))
+        self.assertNotIsInstance(getattr(kw["target"], "__self__", None), CalendarApp)
+        for arg in kw["args"]:
+            self.assertNotIsInstance(arg, (CalendarApp, tk.Misc, tk.Variable))
 
     def test_no_network_until_button(self):
         save_url(self.paths.google_ical, URL)
