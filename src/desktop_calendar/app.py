@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import sqlite3
+import threading
 import tkinter as tk
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -16,6 +18,10 @@ from desktop_calendar.core.calendar_grid import clamp, grid_range, month_holiday
 from desktop_calendar.core.geometry import Rect, place_window
 from desktop_calendar.core.formatting import time_label
 from desktop_calendar.core.repository import EventRepository, ReadOnlyEvent
+from desktop_calendar.ical.fetch import FetchError
+from desktop_calendar.ical.parser import NotICalendar
+from desktop_calendar.ical.service import IcalService, NotConfigured
+from desktop_calendar.ical.url_store import UrlUnavailable, delete_url, load_url, save_url
 from desktop_calendar.core.settings import (
     DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Settings, save_settings)
 from desktop_calendar.ui import theme
@@ -24,6 +30,7 @@ from desktop_calendar.ui.calendar_view import CalendarView
 from desktop_calendar.ui.day_panel import DayPanel
 from desktop_calendar.ui.event_detail import show_detail as _show_detail
 from desktop_calendar.ui.event_dialog import ask_event as _ask_event
+from desktop_calendar.ui import ical_dialogs
 from desktop_calendar.win.paths import AppPaths
 
 log = logging.getLogger(__name__)
@@ -31,8 +38,36 @@ log = logging.getLogger(__name__)
 APP_TITLE = "カレンダー"
 SAVE_DELAY_MS = 500
 ROLLOVER_MS = 60_000
+FETCH_POLL_MS = 100
+
+FETCH_LABEL = "Googleカレンダーから取得"
+FETCHING_LABEL = "取得中…"
+FETCHING_NOTICE = "取得中です"
+NOT_FETCHED = "未取得"
+UNCHANGED = "予定は変更していません。"
+REREGISTER = "URLを登録し直してください"
+NOT_ICAL_MESSAGE = "予定の形式ではありませんでした。URLを確かめてください。"
 
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
+
+
+def _fetch_error_text(exc: Exception) -> str:
+    if isinstance(exc, FetchError):
+        if exc.kind == "network":
+            return ("Googleカレンダーに接続できませんでした。"
+                    "インターネットとプロキシの設定を確かめてください。")
+        if exc.kind == "http" and exc.status in (403, 404):
+            return ("URLが正しくないか、無効になっています。"
+                    "Googleカレンダーで非公開アドレスを確かめてください。")
+        if exc.kind == "http":
+            return f"Googleカレンダーから取得できませんでした（エラー {exc.status}）。"
+        if exc.kind == "too_large":
+            return "予定のデータが大きすぎます。"
+        if exc.kind == "decode":
+            return NOT_ICAL_MESSAGE
+    if isinstance(exc, NotICalendar):
+        return NOT_ICAL_MESSAGE
+    return "Googleカレンダーから取得できませんでした。"
 
 
 class AutostartLike(Protocol):
@@ -57,7 +92,9 @@ class CalendarApp:
                  ask_event=_ask_event, show_detail=_show_detail,
                  confirm: Callable[[str], bool] | None = None,
                  notify: Callable[[str], None] | None = None,
-                 choose_backup: Callable[[list[BackupInfo]], BackupInfo | None] | None = None):
+                 choose_backup: Callable[[list[BackupInfo]], BackupInfo | None] | None = None,
+                 ical_service: IcalService | None = None, edit_url=None,
+                 show_result: Callable[[str], None] | None = None):
         self.root = root
         self.conn = conn
         self.repo = EventRepository(conn)
@@ -74,6 +111,14 @@ class CalendarApp:
             lambda msg: messagebox.showinfo(APP_TITLE, msg, parent=root)))
         self._choose_backup = self._modal(
             choose_backup or (lambda backups: ask_backup(root, backups)))
+        self._edit_url = self._modal(edit_url or ical_dialogs.edit_url)
+        self._show_result = self._modal(show_result or (
+            lambda text: ical_dialogs.show_result(root, text)))
+        self.ical = ical_service or IcalService(services.paths)
+        self.fetching = False
+        self._quit_after_fetch = False
+        self._fetch_queue: queue.Queue = queue.Queue()
+        self._fetch_job: str | None = None
         self._save_job: str | None = None
         self._rollover_job: str | None = None
         self._closed = False
@@ -95,6 +140,16 @@ class CalendarApp:
         root.grid_rowconfigure(1, weight=4, minsize=px(110))  # 予定3行＋見出し
         self.view.grid(row=0, column=0, sticky="nsew")
         self.panel.grid(row=1, column=0, sticky="nsew")
+        bar = tk.Frame(root, bg=theme.BG, padx=px(6), pady=px(4))
+        bar.grid(row=2, column=0, sticky="ew")
+        fonts = theme.fonts(root)
+        self._bar_fonts = fonts  # Font の参照を保持
+        self.fetch_button = tk.Button(bar, text=FETCH_LABEL, font=fonts["small"],
+                                      command=self.start_fetch)
+        self.fetch_button.pack(side="left")
+        self.last_fetch_label = tk.Label(bar, text=NOT_FETCHED, bg=theme.BG, fg=theme.DOT,
+                                         font=fonts["small"])
+        self.last_fetch_label.pack(side="left", padx=px(8))
 
         self._apply_geometry()
         root.attributes("-topmost", settings.topmost)
@@ -123,6 +178,17 @@ class CalendarApp:
         rows = [(e.id, time_label(e, self.selected), e.title, e.is_google)
                 for e in self.repo.list_by_date(self.selected)]
         self.panel.show(self.selected, holidays.get(self.selected, ""), rows)
+        self._show_last_fetch()
+
+    def _show_last_fetch(self) -> None:
+        text = NOT_FETCHED
+        value = self.repo.get_state("last_fetch")
+        if value:
+            try:
+                text = f"最終取得 {datetime.fromisoformat(value):%m/%d %H:%M}"
+            except ValueError:
+                pass
+        self.last_fetch_label.configure(text=text)
 
     def select(self, d: date) -> None:
         self.selected = d
@@ -149,7 +215,15 @@ class CalendarApp:
         self._rollover_job = self.root.after(ROLLOVER_MS, self.check_date_rollover)
 
     # --- 予定の操作 ---
+    def _blocked_by_fetch(self) -> bool:
+        if self.fetching:
+            self._notify(FETCHING_NOTICE)
+            return True
+        return False
+
     def add_event(self, d: date | None = None) -> None:
+        if self._blocked_by_fetch():
+            return
         self.show_window()  # 隠れたままだとダイアログが表示されない
         result = self._ask_event(self.root, event_date=d or self.selected)
         if result is None or result.action != "save":
@@ -158,6 +232,8 @@ class CalendarApp:
         self.select(result.event_date)
 
     def edit_event(self, event_id: int) -> None:
+        if self._blocked_by_fetch():
+            return
         event = self.repo.get(event_id)
         if event is None:
             self.refresh()
@@ -194,6 +270,8 @@ class CalendarApp:
         self._show_detail(self.root, event)
 
     def delete_event(self, event_id: int) -> None:
+        if self._blocked_by_fetch():
+            return
         event = self.repo.get(event_id)
         if event is None:
             self.refresh()
@@ -250,8 +328,12 @@ class CalendarApp:
         except OSError as exc:
             log.warning("could not save settings: %s", exc)
 
-    def quit(self) -> None:
+    def quit(self, *, wait_fetch: bool = True) -> None:
+        """終了する。取得中なら取得が終わってから（反映はしない）。"""
         if self._closed:
+            return
+        if self.fetching and wait_fetch:
+            self._quit_after_fetch = True
             return
         self._closed = True
         self._cancel_jobs()
@@ -265,10 +347,11 @@ class CalendarApp:
         self._bring_to_front()
 
     def _cancel_jobs(self) -> None:
-        for job in (self._save_job, self._rollover_job, getattr(self, "_front_job", None)):
+        for job in (self._save_job, self._rollover_job, getattr(self, "_front_job", None),
+                    self._fetch_job):
             if job is not None:
                 self.root.after_cancel(job)
-        self._save_job = self._rollover_job = self._front_job = None
+        self._save_job = self._rollover_job = self._front_job = self._fetch_job = None
 
     def _on_destroy(self, event) -> None:
         # Tcl のタイマーはスレッド共有のため、破棄後に残った after が走らないようにする
@@ -290,14 +373,103 @@ class CalendarApp:
             self.set_topmost(not self.settings.topmost)
         elif cmd == "autostart":
             self._toggle_autostart()
-        elif cmd == "backup":
-            self._backup()
-        elif cmd == "restore":
-            self._restore()
+        elif cmd in ("backup", "restore", "ical_settings"):
+            if self._blocked_by_fetch():
+                return
+            {"backup": self._backup, "restore": self._restore,
+             "ical_settings": self.ical_settings}[cmd]()
         elif cmd == "quit":
             self.quit()
         else:
             log.debug("unknown command: %r", cmd)
+
+    # --- Googleカレンダー ---
+    def start_fetch(self) -> None:
+        """取得を別スレッドで始める。結果はキューで受け取り、画面側のスレッドで反映する。"""
+        if self.fetching or self._closed:
+            return
+        self.fetching = True
+        self.fetch_button.configure(text=FETCHING_LABEL, state="disabled")
+        index = self.repo.google_index()  # DB は画面側のスレッドでだけ読む
+        out = self._fetch_queue
+
+        def work():
+            try:
+                out.put(("ok", self.ical.prepare(index)))
+            except Exception as exc:  # 画面側で文言に直す
+                out.put(("error", exc))
+
+        threading.Thread(target=work, name="ical-fetch", daemon=True).start()
+        self._fetch_job = self.root.after(FETCH_POLL_MS, self._poll_fetch)
+
+    def _poll_fetch(self) -> None:
+        self._fetch_job = None
+        try:
+            kind, payload = self._fetch_queue.get_nowait()
+        except queue.Empty:
+            self._fetch_job = self.root.after(FETCH_POLL_MS, self._poll_fetch)
+            return
+        self.fetching = False
+        self.fetch_button.configure(text=FETCH_LABEL, state="normal")
+        if self._quit_after_fetch:
+            self.quit()  # 反映前ならローカルは変わっていない
+            return
+        if kind == "ok":
+            self._apply_fetch(payload)
+        else:
+            self._fetch_failed(payload)
+
+    def _apply_fetch(self, prepared) -> None:
+        try:
+            added, updated, deleted = self.ical.apply(self.repo, self.conn, prepared)
+        except Exception as exc:
+            log.warning("could not apply fetched events: %s", type(exc).__name__)
+            self.refresh()
+            self._notify(f"予定を反映できませんでした。\n{UNCHANGED}")
+            return
+        self.refresh()
+        lines = [f"追加 {added} 件 / 変更 {updated} 件 / 削除 {deleted} 件"]
+        if prepared.unsupported:
+            lines.append(f"未対応の繰り返し {prepared.unsupported} 件（最初の1回だけ表示）")
+        if prepared.skipped:
+            lines.append(f"読み取れなかった予定 {prepared.skipped} 件")
+        self._show_result("\n".join(lines))
+
+    def _fetch_failed(self, exc: Exception) -> None:
+        if isinstance(exc, NotConfigured):
+            self.ical_settings()
+            return
+        if isinstance(exc, UrlUnavailable):
+            self._notify(REREGISTER)
+            self.ical_settings()
+            return
+        log.warning("fetch failed: %s", exc if isinstance(exc, FetchError)
+                    else type(exc).__name__)
+        self._notify(f"{_fetch_error_text(exc)}\n{UNCHANGED}")
+
+    def ical_settings(self) -> None:
+        """URL の登録・削除。URL は表示しない。"""
+        self.show_window()
+        try:
+            registered = load_url(self.services.paths.google_ical) is not None
+        except UrlUnavailable:
+            registered = True  # 読めなくても削除・登録し直しはできる
+        edit = self._edit_url(self.root, registered)
+        if edit is None:
+            return
+        try:
+            if edit.action == "save":
+                save_url(self.services.paths.google_ical, edit.url or "")
+            else:
+                delete_url(self.services.paths.google_ical)
+        except (OSError, ValueError) as exc:
+            log.warning("could not change the iCal URL: %s", type(exc).__name__)
+            self._notify("URLを保存できませんでした。")
+            return
+        if edit.action == "delete" and edit.delete_events:
+            removed = self.repo.delete_all_google()
+            log.info("deleted %d imported events", removed)
+            self.refresh()
 
     def _autostart_enabled(self) -> bool:
         try:

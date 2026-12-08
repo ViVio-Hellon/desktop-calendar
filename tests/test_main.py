@@ -293,6 +293,66 @@ class TestMainStartup(MainTestBase):
         self.assertIs(built[0].services.autostart, self.autostart)  # 本物のレジストリは使わない
 
 
+class TestMainIcal(MainTestBase):
+    def _fetch_patch(self, fetch):
+        from desktop_calendar.ical import fetch as fetch_mod
+        return mock.patch.object(fetch_mod, "fetch_text", fetch)
+
+    def test_startup_never_fetches(self):
+        from desktop_calendar.ical.url_store import save_url
+        self.home.mkdir(parents=True, exist_ok=True)
+        save_url(self.home / "google_ical.bin", "https://example.invalid/secret.ics")
+        calls = []
+        with self._fetch_patch(lambda url, **kw: calls.append(url) or ""):
+            self.assertEqual(self.run_main(), 0)
+        self.assertEqual(calls, [])
+        self.assertNotIn("example.invalid", self.log_text())
+
+    def test_tray_ical_settings_reaches_app(self):
+        self.tray_ok = True
+        built = []
+        real_app = main_mod.CalendarApp
+
+        def capture(*args, **kwargs):
+            built.append(real_app(*args, **kwargs))
+            return built[-1]
+
+        def run(root):
+            with mock.patch.object(built[0], "ical_settings") as opened:
+                self.trays[0].on_command("ical_settings")
+                deadline = time.monotonic() + 5
+                while not opened.called and time.monotonic() < deadline:
+                    root.update()
+                    time.sleep(0.01)
+            self.assertTrue(opened.called)
+
+        self.during_mainloop = run
+        with mock.patch.object(main_mod, "CalendarApp", capture):
+            self.assertEqual(self.run_main(), 0)
+
+    def test_cleanup_during_fetch_still_closes(self):
+        import threading
+        from desktop_calendar.ical.url_store import save_url
+        self.home.mkdir(parents=True, exist_ok=True)
+        save_url(self.home / "google_ical.bin", "https://example.invalid/secret.ics")
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        built = []
+        real_app = main_mod.CalendarApp
+
+        def capture(*args, **kwargs):
+            built.append(real_app(*args, **kwargs))
+            return built[-1]
+
+        self.during_mainloop = lambda root: built[0].start_fetch()
+        with mock.patch.object(main_mod, "CalendarApp", capture), \
+                self._fetch_patch(lambda url, **kw: gate.wait(5) and ""):
+            self.assertEqual(self.run_main(), 0)
+        self.assertTrue(built[0]._closed)
+        self.assertEqual(self.instance.released, 1)
+        self.assertTrue((self.home / "settings.json").exists())
+
+
 class TestMainRecovery(MainTestBase):
     def test_corrupt_db_asks_restore_with_exact_text(self):
         self.prepare_db(("会議", date(2026, 12, 6), ""))

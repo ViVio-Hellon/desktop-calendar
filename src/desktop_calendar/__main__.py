@@ -93,7 +93,8 @@ class _Session:
             _guarded("stop command pump", self.pump.stop)
         if self.app is not None:
             app = self.app
-            if not _guarded("quit app", app.quit):  # 通常終了なら保存済み（2回目は何もしない）
+            # 通常終了なら保存済み（2回目は何もしない）。取得中でも待たずに終える（反映前なら無変更）
+            if not _guarded("quit app", lambda: app.quit(wait_fetch=False)):
                 _guarded("save settings", app.save_settings)
             self.conn = app.conn  # 復元で開き直していることがある
         if self.tray is not None:

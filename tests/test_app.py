@@ -1,9 +1,10 @@
 import tempfile
+import threading
 import time
 import tkinter as tk
 from tkinter import ttk
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -14,11 +15,26 @@ from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups
 from desktop_calendar.core.geometry import Rect
 from desktop_calendar.core.repository import EventRepository, ImportedEvent
 from desktop_calendar.core.settings import Settings, load_settings
+from desktop_calendar.ical.fetch import FetchError
+from desktop_calendar.ical.service import IcalService
+from desktop_calendar.ical.url_store import load_url, save_url
+from desktop_calendar.ui.ical_dialogs import UrlEdit
 from desktop_calendar.ui import theme
 from desktop_calendar.ui.event_dialog import DialogResult
 from desktop_calendar.win.paths import AppPaths
 
 D = date
+JST = timezone(timedelta(hours=9))
+URL = "https://calendar.google.com/calendar/ical/secret-xyz/basic.ics"
+
+
+def ics(*events):
+    body = "".join(f"BEGIN:VEVENT\r\nUID:{u}\r\nSUMMARY:{t}\r\nDTSTART;VALUE=DATE:{d}\r\n"
+                   "END:VEVENT\r\n" for u, t, d in events)
+    return "BEGIN:VCALENDAR\r\n" + body + "END:VCALENDAR\r\n"
+
+
+TWO = ics(("a", "G会議", "20261207"), ("b", "G出張", "20261215"))
 DPI_100 = 96 / 72   # tk scaling（1pt あたりの画素数）: Windows の表示スケール 100%
 DPI_150 = 144 / 72  # 150%
 
@@ -71,6 +87,15 @@ class AppTestBase(unittest.TestCase):
         self.choose_states = []
         self.details = []
         self.app = None
+        self.fetch_calls = []
+        self.fetch_text = None   # 取得で返す本文（例外なら送出）
+        self.fetch_gate = None   # threading.Event: set されるまで取得を止める
+        self.ical = IcalService(self.paths, fetch=self._fetch, local_tz=JST,
+                                today=lambda: self.today,
+                                now=lambda: datetime(2026, 12, 7, 10, 30))
+        self.url_edits = []      # edit_url の戻り値（先頭から）
+        self.url_asked = []      # edit_url に渡された registered
+        self.results = []
 
     def tearDown(self):
         if self.app is not None:
@@ -95,6 +120,18 @@ class AppTestBase(unittest.TestCase):
             self.on_confirm()
         return self.confirm_answer
 
+    def _fetch(self, url):
+        self.fetch_calls.append(url)
+        if self.fetch_gate is not None:
+            self.fetch_gate.wait(5)
+        if isinstance(self.fetch_text, Exception):
+            raise self.fetch_text
+        return self.fetch_text
+
+    def _edit_url(self, master, registered):
+        self.url_asked.append(registered)
+        return self.url_edits.pop(0) if self.url_edits else None
+
     def _choose(self, backups):
         self.choose_states.append(self.root.state())
         self.choose_calls.append(backups)
@@ -108,7 +145,9 @@ class AppTestBase(unittest.TestCase):
                                today=lambda: self.today, ask_event=self._ask,
                                confirm=self._confirm, notify=self.notes.append,
                                choose_backup=self._choose,
-                               show_detail=lambda m, ev: self.details.append(ev))
+                               show_detail=lambda m, ev: self.details.append(ev),
+                               ical_service=self.ical, edit_url=self._edit_url,
+                               show_result=self.results.append)
         self.root.update()
         return self.app
 
@@ -764,3 +803,194 @@ class RestoreTests(AppTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IcalFetchTests(AppTestBase):
+    def setUp(self):
+        super().setUp()
+        self.fetch_text = TWO
+
+    def wait_fetch(self, app, seconds=5):
+        end = time.monotonic() + seconds
+        while app.fetching and time.monotonic() < end:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertFalse(app.fetching)
+
+    def test_no_network_until_button(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        app.shift_month(1)
+        self.answers.append(save("自分", D(2026, 12, 8)))
+        app.add_event()
+        self.pump(0.2)
+        self.assertEqual(self.fetch_calls, [])
+        self.assertEqual(app.fetch_button.cget("text"), "Googleカレンダーから取得")
+        self.assertEqual(app.last_fetch_label.cget("text"), "未取得")
+
+    def test_fetch_applies_and_reports(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        app.fetch_button.invoke()
+        self.assertTrue(app.fetching)
+        self.wait_fetch(app)
+        self.assertEqual(self.fetch_calls, [URL])
+        self.assertEqual(self.results, ["追加 2 件 / 変更 0 件 / 削除 0 件"])
+        self.assertTrue(any("G会議" in t for t in self.panel_titles()))
+        self.assertEqual(app.last_fetch_label.cget("text"), "最終取得 12/07 10:30")
+        self.assertEqual(app.fetch_button.cget("text"), "Googleカレンダーから取得")
+        self.assertEqual(str(app.fetch_button.cget("state")), "normal")
+
+    def test_result_mentions_unsupported_and_skipped(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_text = TWO.replace(
+            "END:VCALENDAR", "BEGIN:VEVENT\r\nUID:r\r\nSUMMARY:x\r\n"
+            "DTSTART;VALUE=DATE:20261208\r\nRRULE:FREQ=SECONDLY\r\nEND:VEVENT\r\n"
+            "BEGIN:VEVENT\r\nSUMMARY:y\r\nEND:VEVENT\r\nEND:VCALENDAR")
+        app = self.make_app()
+        app.start_fetch()
+        self.wait_fetch(app)
+        self.assertEqual(self.results, ["追加 3 件 / 変更 0 件 / 削除 0 件\n"
+                                        "未対応の繰り返し 1 件（最初の1回だけ表示）\n"
+                                        "読み取れなかった予定 1 件"])
+
+    def test_second_press_while_fetching_does_nothing(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_gate = threading.Event()
+        app = self.make_app()
+        app.start_fetch()
+        self.assertEqual(app.fetch_button.cget("text"), "取得中…")
+        self.assertEqual(str(app.fetch_button.cget("state")), "disabled")
+        app.start_fetch()
+        self.fetch_gate.set()
+        self.wait_fetch(app)
+        self.assertEqual(len(self.fetch_calls), 1)
+        self.assertEqual(len(self.results), 1)
+
+    def test_operations_blocked_while_fetching(self):
+        save_url(self.paths.google_ical, URL)
+        ev = self.repo.add("自分", D(2026, 12, 7))
+        self.fetch_gate = threading.Event()
+        app = self.make_app()
+        app.start_fetch()
+        self.answers.append(save("新規", D(2026, 12, 7)))
+        app.add_event()
+        app.edit_event(ev)
+        app.delete_event(ev)
+        for cmd in ("backup", "restore", "ical_settings"):
+            app.handle_command(cmd)
+        self.assertEqual(self.notes, ["取得中です"] * 6)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.confirms, [])
+        self.assertEqual(self.url_asked, [])
+        self.assertEqual(self.choose_calls, [])
+        self.assertEqual(list_backups(self.paths.backup_dir), [])
+        self.fetch_gate.set()
+        self.wait_fetch(app)
+        self.assertIsNotNone(self.repo.get(ev))
+
+    def test_quit_while_fetching_waits(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_gate = threading.Event()
+        app = self.make_app()
+        app.start_fetch()
+        app.handle_command("quit")
+        self.assertTrue(self.root.winfo_exists())
+        self.fetch_gate.set()
+        end = time.monotonic() + 5
+        while not app._closed and time.monotonic() < end:
+            try:
+                self.root.update()
+            except tk.TclError:
+                break
+            time.sleep(0.01)
+        self.assertTrue(app._closed)
+        self.assertEqual(self.repo.google_index(), {})  # 反映前に終了: ローカルは無変更
+
+    def test_not_configured_opens_settings(self):
+        app = self.make_app()
+        self.url_edits.append(UrlEdit("save", URL, False))
+        app.start_fetch()
+        self.wait_fetch(app)
+        self.assertEqual(self.url_asked, [False])
+        self.assertEqual(load_url(self.paths.google_ical), URL)
+        self.assertEqual(self.fetch_calls, [])
+
+    def test_unreadable_url_asks_again(self):
+        self.paths.google_ical.write_bytes(b"broken")
+        app = self.make_app()
+        app.start_fetch()
+        self.wait_fetch(app)
+        self.assertEqual(self.notes, ["URLを登録し直してください"])
+        self.assertEqual(self.url_asked, [True])
+
+    def test_error_messages(self):
+        save_url(self.paths.google_ical, URL)
+        tail = "\n予定は変更していません。"
+        cases = [
+            (FetchError("network"), "Googleカレンダーに接続できませんでした。"
+             "インターネットとプロキシの設定を確かめてください。"),
+            (FetchError("http", 404), "URLが正しくないか、無効になっています。"
+             "Googleカレンダーで非公開アドレスを確かめてください。"),
+            (FetchError("http", 403), "URLが正しくないか、無効になっています。"
+             "Googleカレンダーで非公開アドレスを確かめてください。"),
+            (FetchError("http", 500), "Googleカレンダーから取得できませんでした（エラー 500）。"),
+            (FetchError("too_large"), "予定のデータが大きすぎます。"),
+            (FetchError("decode"), "予定の形式ではありませんでした。URLを確かめてください。"),
+            ("<html></html>", "予定の形式ではありませんでした。URLを確かめてください。"),
+        ]
+        app = self.make_app()
+        with self.assertLogs("desktop_calendar.app", "WARNING") as cm:
+            self._run_error_cases(app, cases, tail)
+        self.assertNotIn("secret-xyz", "\n".join(cm.output))
+        self.assertIsNone(self.repo.get_state("last_fetch"))
+        self.assertEqual(self.results, [])
+
+    def _run_error_cases(self, app, cases, tail):
+        for err, msg in cases:
+            with self.subTest(msg=msg):
+                self.notes.clear()
+                self.fetch_text = err
+                app.start_fetch()
+                self.wait_fetch(app)
+                self.assertEqual(self.notes, [msg + tail])
+                self.assertNotIn(URL, self.notes[0])
+
+    def test_apply_failure_reports_and_changes_nothing(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        with mock.patch.object(EventRepository, "apply_import", side_effect=RuntimeError("x")), \
+                self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.start_fetch()
+            self.wait_fetch(app)
+        self.assertEqual(self.notes, ["予定を反映できませんでした。\n予定は変更していません。"])
+        self.assertEqual(self.repo.google_index(), {})
+
+    def test_settings_delete_url_and_google_events(self):
+        save_url(self.paths.google_ical, URL)
+        mine = self.repo.add("自分", D(2026, 12, 7))
+        app = self.make_app()
+        app.start_fetch()
+        self.wait_fetch(app)
+        self.url_edits.append(UrlEdit("delete", None, True))
+        app.handle_command("ical_settings")
+        self.assertEqual(self.url_asked, [True])
+        self.assertIsNone(load_url(self.paths.google_ical))
+        self.assertEqual(self.repo.google_index(), {})
+        self.assertEqual(self.panel_titles(), ["自分"])
+        self.assertIsNotNone(self.repo.get(mine))
+
+    def test_settings_delete_url_keeps_events(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        app.start_fetch()
+        self.wait_fetch(app)
+        self.url_edits.append(UrlEdit("delete", None, False))
+        app.handle_command("ical_settings")
+        self.assertIsNone(load_url(self.paths.google_ical))
+        self.assertEqual(len(self.repo.google_index()), 2)
+
+    def test_last_fetch_label_from_state(self):
+        self.repo.set_state("last_fetch", "2026-12-06T08:05")
+        app = self.make_app()
+        self.assertEqual(app.last_fetch_label.cget("text"), "最終取得 12/06 08:05")
