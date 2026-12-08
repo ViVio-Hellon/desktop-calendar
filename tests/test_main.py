@@ -47,6 +47,23 @@ class FakeInstance:
         self.released += 1
 
 
+class FakeAutostart:
+    """実アプリの Run キーの値（DesktopCalendar）に触れないための偽物。"""
+
+    def __init__(self):
+        self.refreshed = 0
+        self.set_calls = []
+
+    def is_enabled(self):
+        return False
+
+    def set_enabled(self, on):
+        self.set_calls.append(on)
+
+    def refresh_path_if_enabled(self):
+        self.refreshed += 1
+
+
 class FakeTray:
     def __init__(self, test, on_command, **kwargs):
         self.test = test
@@ -118,6 +135,7 @@ class MainTestBase(unittest.TestCase):
         self.db = self.home / "calendar.db"
         self.log_path = self.home / "logs" / "app.log"
         self.instance = FakeInstance()
+        self.autostart = FakeAutostart()
         self.trays = []
         self.tray_ok = False
         self.during_mainloop = None
@@ -133,6 +151,7 @@ class MainTestBase(unittest.TestCase):
 
         for p in (mock.patch.dict(os.environ, {"DESKTOP_CALENDAR_HOME": str(self.home)}),
                   mock.patch.object(main_mod, "SingleInstance", lambda: self.instance),
+                  mock.patch.object(main_mod, "Autostart", lambda: self.autostart),
                   mock.patch.object(main_mod, "TrayIcon",
                                     lambda on_command, **kw: FakeTray(self, on_command, **kw)),
                   mock.patch.object(main_mod, "messagebox", self.messagebox),
@@ -258,9 +277,17 @@ class TestMainStartup(MainTestBase):
         self.messagebox.showerror.assert_not_called()
 
     def test_autostart_path_refreshed(self):
-        with mock.patch.object(main_mod.Autostart, "refresh_path_if_enabled") as refresh:
+        built = []
+        real_app = main_mod.CalendarApp
+
+        def capture(*args, **kwargs):
+            built.append(real_app(*args, **kwargs))
+            return built[-1]
+
+        with mock.patch.object(main_mod, "CalendarApp", capture):
             self.assertEqual(self.run_main(), 0)
-        refresh.assert_called_once_with()
+        self.assertEqual(self.autostart.refreshed, 1)
+        self.assertIs(built[0].services.autostart, self.autostart)  # 本物のレジストリは使わない
 
 
 class TestMainRecovery(MainTestBase):
