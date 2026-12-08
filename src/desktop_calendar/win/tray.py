@@ -159,8 +159,10 @@ class TrayIcon:
     """トレイアイコン。on_command はトレイスレッドから呼ばれる（スレッド安全であること）。"""
 
     def __init__(self, on_command: Callable[[str], None], *, tooltip: str = "カレンダー",
-                 icon_path: Path | None = None):
+                 icon_path: Path | None = None, class_name: str = TRAY_CLASS):
         self._on_command = on_command
+        # 窓クラス名はテストで実アプリと重ならないよう差し替えられる（既定は実アプリの名前）
+        self.class_name = class_name
         self._tooltip = tooltip
         self._icon_path = icon_path
         self._lock = threading.Lock()
@@ -274,18 +276,18 @@ class TrayIcon:
         wc = api.WNDCLASSW()
         wc.lpfnWndProc = self._wndproc
         wc.hInstance = self._hinstance
-        wc.lpszClassName = TRAY_CLASS
+        wc.lpszClassName = self.class_name
         if not u.RegisterClassW(ctypes.byref(wc)):
             err = ctypes.get_last_error()
             if err != ERROR_CLASS_ALREADY_EXISTS:
                 raise ctypes.WinError(err)
             # 前回の登録が残っている（古い WNDPROC を指す）ので登録し直す
-            u.UnregisterClassW(TRAY_CLASS, self._hinstance)
+            u.UnregisterClassW(self.class_name, self._hinstance)
             if not u.RegisterClassW(ctypes.byref(wc)):
                 raise ctypes.WinError(ctypes.get_last_error())
         self._class_registered = True
         # FindWindowW と TaskbarCreated を受けるため、メッセージ専用窓ではなく不可視のトップレベル窓
-        hwnd = u.CreateWindowExW(0, TRAY_CLASS, TRAY_CLASS, 0, 0, 0, 0, 0,
+        hwnd = u.CreateWindowExW(0, self.class_name, self.class_name, 0, 0, 0, 0, 0,
                                  None, None, self._hinstance, None)
         if not hwnd:
             raise ctypes.WinError(ctypes.get_last_error())
@@ -356,7 +358,7 @@ class TrayIcon:
             api.user32.DestroyIcon(self._hicon)
         self._hicon = None
         if self._class_registered:
-            api.user32.UnregisterClassW(TRAY_CLASS, self._hinstance)
+            api.user32.UnregisterClassW(self.class_name, self._hinstance)
             self._class_registered = False
 
     def _window_proc(self, hwnd, msg, wparam, lparam):

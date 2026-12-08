@@ -669,5 +669,96 @@ class AutostartWithFakeWinregTest(unittest.TestCase):
         self.assertEqual(self.store, {})
 
 
+class NameArgumentsTest(unittest.TestCase):
+    """テスト用の名前引数。既定値は実アプリの名前のまま、指定すればその名前だけを使う。"""
+
+    APP_MUTEX = "Local\\DesktopCalendar_SingleInstance"
+    APP_TRAY_CLASS = "DesktopCalendarTrayWnd"
+    APP_VALUE = "DesktopCalendar"
+
+    def setUp(self):
+        self.k = mock.MagicMock(name="kernel32")
+        self.k.CreateMutexW.return_value = MUTEX_HANDLE
+        self.u = mock.MagicMock(name="user32")
+        self.u.FindWindowW.return_value = None
+        self.api = _fake_api()
+        self.store: dict = {}
+        self.winreg = _fake_winreg(self.store)
+        for patcher in (mock.patch.object(sys, "platform", "win32"),
+                        mock.patch.object(single_instance, "_kernel32", return_value=self.k),
+                        mock.patch.object(single_instance, "_user32", return_value=self.u),
+                        mock.patch.object(ctypes, "get_last_error", return_value=0, create=True),
+                        mock.patch.object(tray, "_api", return_value=self.api),
+                        mock.patch.object(tray, "ADD_RETRY_WAIT", 0),
+                        mock.patch.dict(sys.modules, {"winreg": self.winreg}),
+                        mock.patch.object(sys, "frozen", True, create=True),
+                        mock.patch.object(sys, "executable", EXE)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _exercise(self, si, auto, icon):
+        si.acquire()
+        si.release()
+        si.notify_existing()
+        auto.set_enabled(True)
+        enabled = auto.is_enabled()
+        self.store[autostart.RUN_KEY][auto.value_name] = ('"D:\\Old.exe"', self.winreg.REG_SZ)
+        with self.assertLogs("desktop_calendar.win.autostart", level="INFO"):
+            auto.refresh_path_if_enabled()
+        self.addCleanup(icon.stop)
+        self.assertIs(icon.start(), True)
+        icon.stop()
+        return enabled
+
+    def _assert_win32_names(self, mutex, tray_class):
+        self.k.CreateMutexW.assert_called_once_with(None, False, mutex)
+        self.u.FindWindowW.assert_called_once_with(tray_class, None)
+        u = self.api.user32
+        self.assertEqual(u.RegisterClassW.call_args.args[0]._obj.lpszClassName, tray_class)
+        self.assertEqual(u.CreateWindowExW.call_args.args[1], tray_class)
+        u.UnregisterClassW.assert_called_once_with(tray_class, HINSTANCE)
+
+    def _reg_names(self, *ops):
+        return {c[2] for c in self.winreg.calls if c[0] in ops}
+
+    def test_default_names_unchanged(self):
+        si, auto, icon = SingleInstance(), Autostart(), TrayIcon(lambda c: None)
+        self.assertEqual((si.mutex_name, si.tray_class, auto.value_name, icon.class_name),
+                         (self.APP_MUTEX, self.APP_TRAY_CLASS, self.APP_VALUE,
+                          self.APP_TRAY_CLASS))
+        self.assertIs(self._exercise(si, auto, icon), True)
+        self._assert_win32_names(self.APP_MUTEX, self.APP_TRAY_CLASS)
+        self.assertEqual(list(self.store[autostart.RUN_KEY]), [self.APP_VALUE])
+        auto.set_enabled(False)
+        self.assertEqual(self.store[autostart.RUN_KEY], {})
+        self.assertEqual(self._reg_names("SetValueEx", "DeleteValue"), {self.APP_VALUE})
+
+    def test_custom_names_are_used(self):
+        si = SingleInstance(mutex_name="Local\\T_Mutex", tray_class="T_Tray")
+        auto = Autostart(value_name="T_Value")
+        icon = TrayIcon(lambda c: None, class_name="T_Tray")
+        app_value = {self.APP_VALUE: ("app", self.winreg.REG_SZ)}
+        self.store[autostart.RUN_KEY] = dict(app_value)
+        self.assertIs(self._exercise(si, auto, icon), True)
+        self._assert_win32_names("Local\\T_Mutex", "T_Tray")
+        auto.set_enabled(False)
+        self.assertIs(auto.is_enabled(), False)
+        self.assertEqual(self.store[autostart.RUN_KEY], app_value)  # 実アプリの値には触れない
+        self.assertEqual(self._reg_names("SetValueEx", "DeleteValue"), {"T_Value"})
+
+    def test_tray_reregisters_existing_class_by_its_name(self):
+        u = self.api.user32
+        u.RegisterClassW.side_effect = [0, 0xC001]
+        with mock.patch.object(ctypes, "get_last_error",
+                               return_value=tray.ERROR_CLASS_ALREADY_EXISTS, create=True):
+            icon = TrayIcon(lambda c: None, class_name="T_Tray")
+            self.addCleanup(icon.stop)
+            self.assertIs(icon.start(), True)
+        self.assertEqual(u.UnregisterClassW.call_args_list[0].args, ("T_Tray", HINSTANCE))
+        icon.stop()
+        self.assertEqual([c.args[0] for c in u.UnregisterClassW.call_args_list],
+                         ["T_Tray", "T_Tray"])
+
+
 if __name__ == "__main__":
     unittest.main()

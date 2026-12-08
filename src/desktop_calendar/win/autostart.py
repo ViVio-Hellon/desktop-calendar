@@ -31,6 +31,10 @@ def _current_command() -> str:
 
 
 class Autostart:
+    def __init__(self, *, value_name: str = VALUE_NAME) -> None:
+        # 値の名前はテストで実アプリと重ならないよう差し替えられる（既定は実アプリの名前）
+        self.value_name = value_name
+
     def is_enabled(self) -> bool:
         """値があれば有効。読めないとき（FileNotFoundError 以外）は OSError を出す。"""
         if sys.platform != "win32":
@@ -45,12 +49,12 @@ class Autostart:
         if on:
             with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
                                     winreg.KEY_SET_VALUE) as key:
-                winreg.SetValueEx(key, VALUE_NAME, 0, winreg.REG_SZ, _current_command())
+                winreg.SetValueEx(key, self.value_name, 0, winreg.REG_SZ, _current_command())
             return
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
                                 winreg.KEY_SET_VALUE) as key:
-                winreg.DeleteValue(key, VALUE_NAME)
+                winreg.DeleteValue(key, self.value_name)
         except FileNotFoundError:
             pass  # 既に無効
 
@@ -66,13 +70,12 @@ class Autostart:
         except OSError:
             log.warning("could not refresh autostart command", exc_info=True)
 
-    @staticmethod
-    def _read() -> str | None:
+    def _read(self) -> str | None:
         import winreg
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0,
                                 winreg.KEY_QUERY_VALUE) as key:
-                value, _type = winreg.QueryValueEx(key, VALUE_NAME)
+                value, _type = winreg.QueryValueEx(key, self.value_name)
         except FileNotFoundError:
             return None
         return value if isinstance(value, str) else str(value)

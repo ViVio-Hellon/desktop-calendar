@@ -41,7 +41,10 @@ def _user32():
 
 
 class SingleInstance:
-    def __init__(self) -> None:
+    def __init__(self, *, mutex_name: str = MUTEX_NAME, tray_class: str = TRAY_CLASS) -> None:
+        # 名前はテストで実アプリと重ならないよう差し替えられる（既定は実アプリの名前）
+        self.mutex_name = mutex_name
+        self.tray_class = tray_class
         self._handle: int | None = None
 
     def acquire(self) -> bool:
@@ -51,7 +54,7 @@ class SingleInstance:
         if self._handle:
             return True
         k = _kernel32()
-        handle = k.CreateMutexW(None, False, MUTEX_NAME)
+        handle = k.CreateMutexW(None, False, self.mutex_name)
         err = ctypes.get_last_error()
         if not handle:
             if err == ERROR_ACCESS_DENIED:
@@ -80,7 +83,7 @@ class SingleInstance:
             return False
         try:
             u = _user32()
-            hwnd = u.FindWindowW(TRAY_CLASS, None)
+            hwnd = u.FindWindowW(self.tray_class, None)
             if not hwnd:
                 return False
             # 既存インスタンスが自分の窓を前面に出せるよう、前面化の権利を譲る
