@@ -139,7 +139,7 @@ desktop-calendar/
     win/autostart.py       自動起動
     win/paths.py           保存先
   tests/
-  build/desktop_calendar.spec
+  packaging/DesktopCalendar.spec
 ```
 
 ## 9. デザイン案 [決定: 案B]

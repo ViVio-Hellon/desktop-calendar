@@ -280,7 +280,7 @@ desktop-calendar/
       paths.py / tray.py / single_instance.py / autostart.py / dpi.py
   assets/app.ico
   tests/                           unittest
-  build/desktop_calendar.spec      PyInstaller 設定
+  packaging/DesktopCalendar.spec   PyInstaller 設定
 ```
 
 ## 9. テスト

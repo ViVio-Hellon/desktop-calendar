@@ -27,6 +27,8 @@ set DESKTOP_CALENDAR_HOME=%TEMP%\dc-test
 pyw -3.12 run.pyw
 ```
 
+各節の前に、動いているカレンダーをトレイの「終了」で終了しておく（動いていると、set しても既存の窓が前面に出るだけで本物のデータを操作してしまう）。
+
 ## 自動テスト
 
 ```
@@ -77,7 +79,7 @@ EXE は GitHub Actions の Windows 上でだけ作ります（PyInstaller をビ
 2. タグ `v<版数>`（例: `v0.1.0`）を push する。
 3. Actions の `release` ワークフローが、テスト → ビルド → 起動確認 → zip 作成 → Releases への公開まで行う。
 
-タグを push せず、Actions の画面から `release` を手動実行（workflow_dispatch）した場合は、Release は公開されず、実行結果の「Artifacts」に zip（`DesktopCalendar-<版数>`）が出ます。公開前の動作確認にはこちらを使います。zip の中に zip が入っています。Artifacts は一定期間で期限切れになります。見つからない・期限切れのときは、Actions → release → Run workflow をブランチ `claude/quirky-wright-j5dcvk` で実行し、その実行結果からダウンロードしてください。
+タグを push せず、Actions の画面から `release` を手動実行（workflow_dispatch）した場合は、Release は公開されず、実行結果の「Artifacts」に zip（`DesktopCalendar-<版数>`）が出ます。公開前の動作確認にはこちらを使います。zip の中に zip が入っています。Artifacts は一定期間で期限切れになります。見つからない・期限切れのときは、Actions → release → Run workflow を既定のブランチ（現在は `claude/quirky-wright-j5dcvk`）で実行し、その実行結果からダウンロードしてください。
 
 利用者向けの説明（置き場所・更新・アンインストール）は `packaging/README.txt` です。これが配布 zip に `README.txt` として入ります。
 

@@ -25,6 +25,7 @@ pyw -3.12 run.pyw
 - `set` はその窓の中だけで有効です。`run.pyw` のダブルクリック、スタートメニュー、自動起動で起動したものは試用データではなく、本物の保存場所（`%LOCALAPPDATA%\DesktopCalendar`）を使います。試用データで確認する項目では、必ずこの窓から `pyw -3.12 run.pyw` で起動してください。
 - Windows を再起動したあと、またはコマンドプロンプトを閉じたあとは `set` が消えます。その後の項目は、新しいコマンドプロンプトを開き、もう一度 `set` を実行してから起動します。
 - `%TEMP%\dc-test` を消せば、いつでも最初からやり直せます（本物のフォルダは消しません）。
+- 各節の前に、動いているカレンダーをトレイの「終了」で終了しておく（動いていると、set しても既存の窓が前面に出るだけで本物のデータを操作してしまう）。
 
 自動起動の項目は Windows のレジストリ（`HKCU\...\Run` の値 `DesktopCalendar`）を実際に書き換えます。試した後は必ず OFF に戻してください。
 
@@ -109,9 +110,9 @@ Windows を再起動したあとは `set` が消えています。自動起動�
 
 | # | 操作 | 期待結果 | 結果（OK/NG/メモ） |
 |---|------|----------|-------------------|
-| 36 | カレンダーを「終了」し、`%TEMP%\dc-test\backup\` にバックアップが 1 つ以上あることを確認する。`%TEMP%\dc-test\calendar.db` をメモ帳で開いて中身を書き換えて保存し、同じ窓から `pyw -3.12 run.pyw` で起動する | 確認ダイアログ「予定データを読み込めませんでした。（改行）YYYY/MM/DD HH:MM のバックアップから復元しますか？（改行）（元のファイルは保存してあります）」が出る。壊れたファイルは `%TEMP%\dc-test\calendar.db.broken_日時` に退避されている | |
+| 36 | カレンダーを「終了」し、`%TEMP%\dc-test\backup\` にバックアップが 1 つ以上あることを確認する。同じ窓で `echo broken> %TEMP%\dc-test\calendar.db` を実行して `calendar.db` を壊し、同じ窓から `pyw -3.12 run.pyw` で起動する | 確認ダイアログ「予定データを読み込めませんでした。（改行）YYYY/MM/DD HH:MM のバックアップから復元しますか？（改行）（元のファイルは保存してあります）」が出る。壊れたファイルは `%TEMP%\dc-test\calendar.db.broken_日時` に退避されている | |
 | 37 | 36 のダイアログで「はい」を押す | バックアップ時点の予定が表示され、通常どおり使える。`%TEMP%\dc-test\calendar.db.broken_日時` は残っている | |
-| 37b | 37 のあと、カレンダーを「終了」し（`%TEMP%\dc-test\backup\` の中身を、復元時にできた `before_restore` のファイルも含めてすべて削除し、`calendar.db` を書き換えて）もう一度 36 と同様に起動する（バックアップが無い場合の確認） | 「予定データを読み込めませんでした。元のファイルは calendar.db.broken_日時 として保存しました。バックアップが無いため、空の状態で起動します。」と出て、予定が空で起動する | |
+| 37b | 37 のあと、カレンダーを「終了」し（`%TEMP%\dc-test\backup\` の中身を、復元時にできた `before_restore` のファイルも含めてすべて削除し、同じ窓で `echo broken> %TEMP%\dc-test\calendar.db` を実行して）もう一度 36 と同様に起動する（バックアップが無い場合の確認） | 「予定データを読み込めませんでした。元のファイルは calendar.db.broken_日時 として保存しました。バックアップが無いため、空の状態で起動します。」と出て、予定が空で起動する | |
 
 ### 1-8. 高DPI
 
@@ -132,7 +133,7 @@ Release はまだ公開していません。次の手順で、Actions の成果�
 
 1. GitHub のリポジトリを開き、「Actions」タブを選ぶ。
 2. 左の一覧から「release」を選び、最新の成功した実行（緑のチェック）を開く。
-3. ページ下部の「Artifacts」にある「DesktopCalendar-0.1.0」をダウンロードする。Artifacts は一定期間で期限切れになる。見つからない・期限切れのときは、「Actions」→「release」→「Run workflow」をブランチ `claude/quirky-wright-j5dcvk` で実行し、その実行結果の「Artifacts」からダウンロードする。
+3. ページ下部の「Artifacts」にある「DesktopCalendar-0.1.0」をダウンロードする。Artifacts は一定期間で期限切れになる。見つからない・期限切れのときは、「Actions」→「release」→「Run workflow」を既定のブランチ（現在は `claude/quirky-wright-j5dcvk`）で実行し、その実行結果の「Artifacts」からダウンロードする。
 4. ダウンロードしたものは zip の中に zip（`DesktopCalendar-0.1.0.zip`）が入った二重構造。外側を展開して内側の `DesktopCalendar-0.1.0.zip` を取り出し、さらに展開すると `DesktopCalendar` フォルダができる。
 5. 以降は `DesktopCalendar\README.txt` の「置き場所」のとおり、`%LOCALAPPDATA%\Programs\DesktopCalendar` へフォルダごと置いて試す。
 
