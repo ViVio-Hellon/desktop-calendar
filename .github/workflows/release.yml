@@ -1,0 +1,95 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tag matches version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          python packaging/check_version.py "${{ github.ref_name }}"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Read version
+        shell: pwsh
+        run: |
+          $v = (python packaging/check_version.py --print).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $v) { exit 1 }
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "version: $v"
+
+      - name: Run unit tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -t . -v
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Build with PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install -r packaging/requirements-build.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          pyinstaller --noconfirm --workpath "$env:RUNNER_TEMP\pyi" --distpath dist packaging/DesktopCalendar.spec
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Smoke test exe
+        shell: pwsh
+        run: |
+          pwsh -File packaging/smoke_test.ps1 -Exe dist/DesktopCalendar/DesktopCalendar.exe -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs
+          path: ${{ runner.temp }}/dc-smoke-*/logs/**
+          if-no-files-found: ignore
+
+      - name: Make zip
+        shell: pwsh
+        run: |
+          python packaging/make_zip.py dist/DesktopCalendar out
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DesktopCalendar-${{ env.VERSION }}
+          path: out/DesktopCalendar-${{ env.VERSION }}.zip
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $env:TAG already exists; refusing to replace it."
+            exit 1
+          }
+          gh release create $env:TAG "out/DesktopCalendar-$($env:VERSION).zip" --title "DesktopCalendar $($env:VERSION)" --notes "DesktopCalendar $($env:VERSION) for Windows. Unzip and run DesktopCalendar/DesktopCalendar.exe. See README.txt in the zip."
+          if ($LASTEXITCODE -ne 0) { exit 1 }
