@@ -1,4 +1,5 @@
 import os
+import shutil
 import tempfile
 import unittest
 from datetime import date, datetime, timedelta
@@ -94,7 +95,8 @@ class BackupTest(unittest.TestCase):
         bk = create_backup(self.conn, self.bdir, self.t0)
         repo.add("B", D)
         self.conn.close()
-        real_rmtree = backup_mod.tempfile._rmtree
+        # tempfile は shutil.rmtree を使う（_rmtree の置き場所は 3.12 の小版で変わるため直接は触らない）
+        real_rmtree = shutil.rmtree
 
         def busy_rmtree(path, *args, onexc=None, **kwargs):
             if onexc is None:
@@ -104,7 +106,7 @@ class BackupTest(unittest.TestCase):
             except OSError as exc:  # rmtree と同じく except の中で呼ぶ（中で raise し直す）
                 onexc(os.rmdir, path, exc)
 
-        with mock.patch.object(backup_mod.tempfile, "_rmtree", busy_rmtree):
+        with mock.patch.object(shutil, "rmtree", busy_rmtree):
             saved = restore_backup(bk, self.db, self.bdir, self.t0 + timedelta(hours=1))
         self.assertTrue(saved.name.startswith("before_restore_"))
         conn = connect(self.db)

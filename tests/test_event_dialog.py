@@ -157,7 +157,10 @@ class EventDialogTests(unittest.TestCase):
         with mock.patch.object(monitors, "work_area_at", work_area_at):
             d = self._make()
             d.update()
-        self.assertEqual(asked, [(200, 175)])  # 本体の窓の中心
+        # 本体の窓（枠を除く中身）の中心。Windows では枠と題名欄の分だけ +100+100 からずれる
+        r = self.root
+        self.assertEqual(asked, [(r.winfo_rootx() + r.winfo_width() // 2,
+                                  r.winfo_rooty() + r.winfo_height() // 2)])
         self.assertEqual((d.winfo_x(), d.winfo_y()), (300, 200))
 
 if __name__ == "__main__":
