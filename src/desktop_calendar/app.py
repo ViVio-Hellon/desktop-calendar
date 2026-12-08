@@ -105,7 +105,7 @@ class CalendarApp:
         settings.visible = True  # 起動したら必ず窓を出す（前回トレイに隠したままでも）
         root.deiconify()
         root.lift()
-        root.after_idle(self._bring_to_front)  # Windows ではこれが無いと他の窓の後ろに出ることがある
+        self._front_job: str | None = root.after_idle(self._front_once)  # Windows ではこれが無いと他の窓の後ろに出ることがある
         self.refresh()
         self._sync_tray_checks()
         self._rollover_job = root.after(ROLLOVER_MS, self.check_date_rollover)
@@ -240,11 +240,15 @@ class CalendarApp:
         self.save_settings()
         self.root.destroy()
 
+    def _front_once(self) -> None:
+        self._front_job = None
+        self._bring_to_front()
+
     def _cancel_jobs(self) -> None:
-        for job in (self._save_job, self._rollover_job):
+        for job in (self._save_job, self._rollover_job, getattr(self, "_front_job", None)):
             if job is not None:
                 self.root.after_cancel(job)
-        self._save_job = self._rollover_job = None
+        self._save_job = self._rollover_job = self._front_job = None
 
     def _on_destroy(self, event) -> None:
         # Tcl のタイマーはスレッド共有のため、破棄後に残った after が走らないようにする
