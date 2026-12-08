@@ -10,7 +10,7 @@ from pathlib import Path
 
 from desktop_calendar.core.database import (
     SCHEMA_VERSION, DatabaseCorrupt, DatabaseError, DatabaseUnavailable, connect, quarantine)
-from desktop_calendar.core.repository import EventRepository
+from desktop_calendar.core.repository import EventRepository, ImportedEvent, ReadOnlyEvent
 from desktop_calendar.core.validation import ValidationError
 
 SRC = str(Path(__file__).resolve().parents[1] / "src")
@@ -177,3 +177,105 @@ class QuarantineUniqueTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _imp(key, title="予定", d=date(2026, 12, 7), st=None, ed=None, et=None, h="h1", memo=""):
+    return ImportedEvent(key, h, title, d, st, ed, et, memo)
+
+
+class GoogleRepoTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.conn = connect(Path(self.tmp.name) / "calendar.db")
+        self.addCleanup(self.conn.close)
+        self.repo = EventRepository(self.conn)
+
+    def _google_ids(self):
+        return {r[0]: r[1] for r in self.conn.execute(
+            "SELECT id, source_key FROM events WHERE origin='google'")}
+
+    def test_multi_day_listed_each_day(self):
+        self.repo.apply_import([_imp("a", d=date(2026, 12, 30), ed=date(2027, 1, 2))], [], [])
+        for d in (date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2)):
+            es = self.repo.list_by_date(d)
+            self.assertEqual(len(es), 1)
+            self.assertTrue(es[0].is_google)
+            self.assertEqual(es[0].end_date, date(2027, 1, 2))
+        self.assertEqual(self.repo.list_by_date(date(2026, 12, 29)), [])
+        self.assertEqual(self.repo.list_by_date(date(2027, 1, 3)), [])
+
+    def test_dates_with_events_overlap(self):
+        self.repo.apply_import([_imp("a", d=date(2026, 12, 30), ed=date(2027, 1, 2))], [], [])
+        self.repo.add("x", date(2026, 12, 10))
+        got = self.repo.dates_with_events(date(2026, 12, 31), date(2027, 1, 1))
+        self.assertEqual(got, {date(2026, 12, 31), date(2027, 1, 1)})
+        got = self.repo.dates_with_events(date(2026, 12, 1), date(2026, 12, 31))
+        self.assertEqual(got, {date(2026, 12, 10), date(2026, 12, 30), date(2026, 12, 31)})
+        self.assertEqual(self.repo.dates_with_events(date(2027, 1, 3), date(2027, 1, 9)), set())
+
+    def test_mixed_order(self):
+        d = date(2026, 12, 7)
+        self.repo.add("遅い", d, "15:00")
+        self.repo.add("終日", d)
+        self.repo.apply_import([_imp("g1", "G朝", d, "08:00"), _imp("g2", "G終日", d)], [], [])
+        titles = [e.title for e in self.repo.list_by_date(d)]
+        self.assertEqual(titles, ["終日", "G終日", "G朝", "遅い"])
+
+    def test_google_read_only(self):
+        self.repo.apply_import([_imp("g")], [], [])
+        (gid,) = self._google_ids()
+        with self.assertRaises(ReadOnlyEvent):
+            self.repo.update(gid, "変更", date(2026, 12, 8), None, "")
+        with self.assertRaises(ReadOnlyEvent):
+            self.repo.delete(gid)
+        e = self.repo.get(gid)
+        self.assertEqual((e.title, e.event_date), ("予定", date(2026, 12, 7)))
+
+    def test_local_still_editable_and_deletable(self):
+        i = self.repo.add("a", date(2026, 12, 7))
+        self.repo.update(i, "b", date(2026, 12, 7), None, "")
+        self.assertEqual(self.repo.get(i).title, "b")
+        self.assertFalse(self.repo.get(i).is_google)
+        self.repo.delete(i)
+        self.assertIsNone(self.repo.get(i))
+
+    def test_apply_import_atomic(self):
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.repo.apply_import([_imp("k"), _imp("k")], [], [])
+        self.assertEqual(self._google_ids(), {})
+
+    def test_update_and_delete_via_import(self):
+        self.repo.apply_import([_imp("a", "旧"), _imp("b", "消す")], [], [])
+        idx = self.repo.google_index()
+        self.assertEqual(idx["a"][1:], ("h1", date(2026, 12, 7), None))
+        self.repo.apply_import(
+            [_imp("c")],
+            [(idx["a"][0], _imp("a", "新", date(2026, 12, 8), "10:00", date(2026, 12, 9),
+                                "11:00", "h2", "メモ"))],
+            [idx["b"][0]])
+        idx = self.repo.google_index()
+        self.assertEqual(set(idx), {"a", "c"})
+        e = self.repo.get(idx["a"][0])
+        self.assertEqual((e.title, e.event_date, e.start_time, e.end_date, e.end_time, e.memo),
+                         ("新", date(2026, 12, 8), "10:00", date(2026, 12, 9), "11:00", "メモ"))
+        self.assertEqual(idx["a"][1:], ("h2", date(2026, 12, 8), date(2026, 12, 9)))
+
+    def test_import_never_touches_local(self):
+        i = self.repo.add("ローカル", date(2026, 12, 7))
+        self.repo.apply_import([], [(i, _imp("z", "乗っ取り"))], [i])
+        e = self.repo.get(i)
+        self.assertEqual((e.title, e.origin), ("ローカル", "local"))
+
+    def test_delete_all_google(self):
+        i = self.repo.add("ローカル", date(2026, 12, 7))
+        self.repo.apply_import([_imp("a"), _imp("b")], [], [])
+        self.assertEqual(self.repo.delete_all_google(), 2)
+        self.assertEqual(self._google_ids(), {})
+        self.assertIsNotNone(self.repo.get(i))
+
+    def test_state(self):
+        self.assertIsNone(self.repo.get_state("k"))
+        self.repo.set_state("k", "v1")
+        self.repo.set_state("k", "v2")
+        self.assertEqual(self.repo.get_state("k"), "v2")

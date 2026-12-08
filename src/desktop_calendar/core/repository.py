@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from desktop_calendar.core.validation import validate_event
 
@@ -17,9 +17,33 @@ class Event:
     memo: str
     created_at: str
     updated_at: str
+    origin: str = "local"
+    end_date: date | None = None
+    end_time: str | None = None
+
+    @property
+    def is_google(self) -> bool:
+        return self.origin == "google"
 
 
-_COLS = "id, title, event_date, start_time, memo, created_at, updated_at"
+class ReadOnlyEvent(Exception):
+    """Google から取り込んだ予定は見るだけで、変更・削除できない。"""
+
+
+@dataclass(frozen=True)
+class ImportedEvent:
+    source_key: str
+    source_hash: str
+    title: str
+    event_date: date
+    start_time: str | None
+    end_date: date | None
+    end_time: str | None
+    memo: str
+
+
+_COLS = ("id, title, event_date, start_time, memo, created_at, updated_at,"
+         " origin, end_date, end_time")
 
 
 def _now() -> str:
@@ -27,7 +51,9 @@ def _now() -> str:
 
 
 def _to_event(row) -> Event:
-    return Event(row[0], row[1], date.fromisoformat(row[2]), row[3], row[4], row[5], row[6])
+    end = date.fromisoformat(row[8]) if row[8] else None
+    return Event(row[0], row[1], date.fromisoformat(row[2]), row[3], row[4], row[5], row[6],
+                 row[7], end, row[9])
 
 
 class EventRepository:
@@ -44,6 +70,7 @@ class EventRepository:
         return cur.lastrowid
 
     def update(self, event_id, title, event_date, start_time, memo) -> None:
+        self._require_local(event_id)
         t, d, st, m = validate_event(title, event_date, start_time, memo)
         with self._conn:
             cur = self._conn.execute(
@@ -52,7 +79,14 @@ class EventRepository:
         if cur.rowcount == 0:
             raise KeyError(event_id)
 
+    def _require_local(self, event_id) -> None:
+        row = self._conn.execute(
+            "SELECT origin FROM events WHERE id=?", (event_id,)).fetchone()
+        if row and row[0] == "google":
+            raise ReadOnlyEvent(event_id)
+
     def delete(self, event_id) -> None:
+        self._require_local(event_id)
         with self._conn:
             self._conn.execute("DELETE FROM events WHERE id=?", (event_id,))
 
@@ -63,12 +97,68 @@ class EventRepository:
 
     def list_by_date(self, d: date) -> list[Event]:
         rows = self._conn.execute(
-            f"SELECT {_COLS} FROM events WHERE event_date=?"
-            " ORDER BY start_time IS NOT NULL, start_time, id", (d.isoformat(),)).fetchall()
+            f"SELECT {_COLS} FROM events WHERE event_date<=? AND COALESCE(end_date, event_date)>=?"
+            " ORDER BY start_time IS NOT NULL, start_time, id",
+            (d.isoformat(), d.isoformat())).fetchall()
         return [_to_event(r) for r in rows]
 
     def dates_with_events(self, start: date, end: date) -> set[date]:
         rows = self._conn.execute(
-            "SELECT DISTINCT event_date FROM events WHERE event_date BETWEEN ? AND ?",
-            (start.isoformat(), end.isoformat())).fetchall()
-        return {date.fromisoformat(r[0]) for r in rows}
+            "SELECT event_date, COALESCE(end_date, event_date) FROM events"
+            " WHERE event_date<=? AND COALESCE(end_date, event_date)>=?",
+            (end.isoformat(), start.isoformat())).fetchall()
+        days: set[date] = set()
+        for s_iso, e_iso in rows:
+            d = max(date.fromisoformat(s_iso), start)
+            last = min(date.fromisoformat(e_iso), end)
+            while d <= last:
+                days.add(d)
+                d += timedelta(days=1)
+        return days
+
+    def google_index(self) -> dict[str, tuple[int, str, date, date | None]]:
+        rows = self._conn.execute(
+            "SELECT source_key, id, source_hash, event_date, end_date FROM events"
+            " WHERE origin='google'").fetchall()
+        return {r[0]: (r[1], r[2], date.fromisoformat(r[3]),
+                       date.fromisoformat(r[4]) if r[4] else None) for r in rows}
+
+    def apply_import(self, adds: list[ImportedEvent],
+                     updates: list[tuple[int, ImportedEvent]],
+                     delete_ids: list[int]) -> None:
+        """Google の予定だけを1トランザクションで反映する（途中で失敗したら全部戻る）。"""
+        now = _now()
+        with self._conn:
+            for i in delete_ids:
+                self._conn.execute("DELETE FROM events WHERE id=? AND origin='google'", (i,))
+            for i, e in updates:
+                self._conn.execute(
+                    "UPDATE events SET title=?, event_date=?, start_time=?, memo=?, end_date=?,"
+                    " end_time=?, source_key=?, source_hash=?, updated_at=?"
+                    " WHERE id=? AND origin='google'",
+                    (e.title, e.event_date.isoformat(), e.start_time, e.memo,
+                     e.end_date.isoformat() if e.end_date else None, e.end_time,
+                     e.source_key, e.source_hash, now, i))
+            for e in adds:
+                self._conn.execute(
+                    "INSERT INTO events (title, event_date, start_time, memo, created_at,"
+                    " updated_at, origin, source_key, source_hash, end_date, end_time)"
+                    " VALUES (?, ?, ?, ?, ?, ?, 'google', ?, ?, ?, ?)",
+                    (e.title, e.event_date.isoformat(), e.start_time, e.memo, now, now,
+                     e.source_key, e.source_hash,
+                     e.end_date.isoformat() if e.end_date else None, e.end_time))
+
+    def delete_all_google(self) -> int:
+        with self._conn:
+            return self._conn.execute("DELETE FROM events WHERE origin='google'").rowcount
+
+    def get_state(self, key: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT value FROM sync_state WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_state(self, key: str, value: str) -> None:
+        with self._conn:
+            self._conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES (?, ?)"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
