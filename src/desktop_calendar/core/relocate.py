@@ -68,41 +68,75 @@ def _integrity_ok(db: Path) -> bool:
         c.close()
 
 
+def _aside_name(directory: Path, stem: str, suffix: str, now: datetime) -> Path:
+    base = f"{stem}_{now:%Y%m%d_%H%M%S}"
+    out = directory / f"{base}{suffix}"
+    n = 0
+    while out.exists():
+        n += 1
+        out = directory / f"{base}_{n}{suffix}"
+    return out
+
+
 def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
              copy: bool, replace_existing: bool = False,
              now: datetime | None = None) -> AppPaths:
     """target へ移し、location.json を書いて新しい AppPaths を返す。接続は閉じない。
 
-    replace_existing=True は target の calendar.db を backup\calendar_replaced_日時.db へ
-    改名してから移す（消さない。失敗したら元へ戻す）。
-    copy=False は target にある calendar.db をそのまま使う（開けるか確かめるだけ）。
-    失敗は RelocateFailed。このとき target に作ったものは消し、location.json は変えない。
+    copy=True: 今の予定を写す。replace_existing=True なら target の calendar.db を
+    backup\calendar_replaced_日時.db へ改名してから写す。target の google_ical.bin は
+    backup\google_ical_replaced_日時.bin へ改名してから置き換える（どちらも消さない）。
+    copy=False: target の calendar.db をそのまま使う（開けるか確かめる）。URL が target に
+    無ければ写し、バックアップは target に無いものだけ写す。
+    失敗は RelocateFailed。改名したものを元へ戻し、作ったものを消す。location.json は変えない。
     """
     new = AppPaths.for_dirs(paths.base, Path(target).absolute())
-    created: list[Path] = []  # 作った順。失敗したら逆順に消す
-    moved_aside: Path | None = None
+    stamp_time = now or datetime.now()
+    created: list[Path] = []          # 作った順（失敗したら逆順に消す）
+    asides: list[tuple[Path, Path]] = []  # (改名後, 元の名前)
 
     def track(p: Path) -> Path:
         if not p.exists():
             created.append(p)
         return p
 
+    def ensure_backup_dir() -> None:
+        if not new.backup_dir.exists():
+            track(new.backup_dir).mkdir()
+
+    def move_aside(original: Path, stem: str, suffix: str) -> None:
+        ensure_backup_dir()
+        aside = _aside_name(new.backup_dir, stem, suffix, stamp_time)
+        os.replace(original, aside)
+        asides.append((aside, original))
+        log.info("moved %s aside to %s", original, aside)
+
+    def copy_backups() -> None:
+        if not paths.backup_dir.is_dir():
+            return
+        sources = sorted(f for f in paths.backup_dir.iterdir() if f.is_file())
+        if not sources:
+            return
+        ensure_backup_dir()
+        for f in sources:
+            out = new.backup_dir / f.name
+            if not out.exists():  # 同じ名前の既存ファイルは上書きしない
+                shutil.copy2(f, track(out))
+
     log.info("relocating data from %s to %s (copy=%s)", paths.data, new.data, copy)
     try:
-        if copy and replace_existing and new.db.exists():
-            if not new.backup_dir.exists():
-                track(new.backup_dir).mkdir()
-            stamp = f"{now or datetime.now():%Y%m%d_%H%M%S}"
-            aside = new.backup_dir / f"calendar_replaced_{stamp}.db"
-            n = 0
-            while aside.exists():
-                n += 1
-                aside = new.backup_dir / f"calendar_replaced_{stamp}_{n}.db"
-            os.replace(new.db, aside)
-            moved_aside = aside
-            log.info("moved the existing database aside to %s", aside)
         if copy:
-            tmp = track(new.data / "calendar.db.tmp")
+            tmp = new.data / "calendar.db.tmp"
+            url_tmp = new.data / "google_ical.bin.tmp"
+            for leftover in (tmp, url_tmp):
+                if leftover.exists():  # 誰かのファイルかもしれないので触らない
+                    raise OSError(f"{leftover} already exists")
+            has_url = paths.google_ical.is_file()
+            if replace_existing and new.db.exists():
+                move_aside(new.db, "calendar_replaced", ".db")
+            if new.db.exists():
+                raise OSError(f"{new.db} already exists")
+            track(tmp)
             dest = sqlite3.connect(tmp)
             try:
                 conn.backup(dest)
@@ -110,45 +144,49 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
                 dest.close()
             if not _integrity_ok(tmp):
                 raise DatabaseError("integrity_check failed on the copy")
-            if paths.backup_dir.is_dir():
-                sources = sorted(f for f in paths.backup_dir.iterdir() if f.is_file())
-                if sources:
-                    if not new.backup_dir.exists():
-                        track(new.backup_dir).mkdir()
-                    for f in sources:
-                        out = new.backup_dir / f.name
-                        if not out.exists():  # 同じ名前の既存ファイルは上書きしない
-                            shutil.copy2(f, track(out))
-            if paths.google_ical.is_file():
-                url_tmp = track(new.data / "google_ical.bin.tmp")
-                shutil.copy2(paths.google_ical, url_tmp)
+            copy_backups()
+            if has_url:
+                shutil.copy2(paths.google_ical, track(url_tmp))
             track(new.db)
             os.replace(tmp, new.db)
             created.remove(tmp)
-            if paths.google_ical.is_file():
+            if has_url:
+                if new.google_ical.exists():
+                    move_aside(new.google_ical, "google_ical_replaced", ".bin")
                 track(new.google_ical)
                 os.replace(url_tmp, new.google_ical)
                 created.remove(url_tmp)
         else:
             connect(new.db).close()  # 壊れている・新しい版なら DatabaseError
+            copy_backups()
+            if paths.google_ical.is_file() and not new.google_ical.exists():
+                shutil.copy2(paths.google_ical, track(new.google_ical))
         save_data_dir(paths.base, new.data)
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         log.warning("relocation to %s failed: %s", new.data, exc)
-        for p in reversed(created):
-            try:
-                if p.is_dir():
-                    p.rmdir()
-                else:
-                    p.unlink(missing_ok=True)
-            except OSError as e:
-                log.warning("could not remove %s: %s", p, e)
-        if moved_aside is not None:
-            try:
-                os.replace(moved_aside, new.db)
-                if new.backup_dir in created:
-                    new.backup_dir.rmdir()
-            except OSError as e:
-                log.warning("could not put back %s: %s", moved_aside, e)
+        _undo(created, asides)
         raise RelocateFailed(str(exc)) from exc
     log.info("data folder is now %s", new.data)
     return new
+
+
+def _undo(created: list[Path], asides: list[tuple[Path, Path]]) -> None:
+    """作ったファイルを消し、改名したものを元へ戻し、最後に作ったフォルダ（空）を消す。"""
+    dirs = [p for p in created if p.is_dir()]
+    for p in reversed(created):
+        if p in dirs:
+            continue
+        try:
+            p.unlink(missing_ok=True)
+        except OSError as e:
+            log.warning("could not remove %s: %s", p, e)
+    for aside, original in reversed(asides):
+        try:
+            os.replace(aside, original)
+        except OSError as e:
+            log.warning("could not put back %s: %s", aside, e)
+    for d in reversed(dirs):
+        try:
+            d.rmdir()
+        except OSError as e:
+            log.warning("could not remove %s: %s", d, e)

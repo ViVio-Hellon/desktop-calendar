@@ -15,7 +15,8 @@ from desktop_calendar.core.relocate import (
     REJECT_BACKUP, REJECT_SAME, REJECT_UNWRITABLE, RelocateFailed, has_calendar,
     is_usable_dir, rejection, relocate)
 from desktop_calendar.core.repository import EventRepository
-from desktop_calendar.win.paths import AppPaths, app_paths, load_data_dir, save_data_dir
+from desktop_calendar.win.paths import (
+    AppPaths, LocationUnreadable, app_paths, load_data_dir, save_data_dir)
 
 
 class LocationFileTest(unittest.TestCase):
@@ -56,13 +57,20 @@ class LocationFileTest(unittest.TestCase):
         self.assertEqual(load_data_dir(self.base), self.other.absolute())
         self.assertEqual(sorted(x.name for x in self.base.iterdir()), ["location.json"])
 
-    def test_broken_location_uses_default_and_logs(self):
+    def test_broken_location_raises_and_logs(self):
         self.base.mkdir()
         for text in ("{not json", '{"data_dir": 5}', "[]", '{"data_dir": "relative"}'):
             (self.base / "location.json").write_text(text, encoding="utf-8")
             with self.assertLogs("desktop_calendar.win.paths", logging.WARNING) as cm:
-                self.assertEqual(load_data_dir(self.base), self.base)
+                with self.assertRaises(LocationUnreadable):
+                    load_data_dir(self.base)
             self.assertIn("location.json", cm.output[0])
+
+    def test_unreadable_location_raises(self):
+        (self.base / "location.json").mkdir(parents=True)  # 読めない（フォルダ）
+        with self.assertLogs("desktop_calendar.win.paths", logging.WARNING):
+            with self.assertRaises(LocationUnreadable):
+                load_data_dir(self.base)
 
 
 class RelocateTest(unittest.TestCase):
@@ -122,8 +130,6 @@ class RelocateTest(unittest.TestCase):
         self.assertTrue(has_calendar(self.target))
         relocate(self.conn, self.paths, self.target, copy=False)
         self.assertEqual(self.titles(self.target / "calendar.db"), ["別PC"])
-        self.assertFalse((self.target / "google_ical.bin").exists())
-        self.assertFalse((self.target / "backup").exists())
         self.assertEqual(load_data_dir(self.paths.base), self.target.absolute())
 
     def test_replace_existing_moves_old_file_to_backup(self):
@@ -145,6 +151,53 @@ class RelocateTest(unittest.TestCase):
                          now=datetime(2026, 12, 9, 10, 0, 0))
         self.assertEqual(list(self.target.iterdir()), [self.target / "calendar.db"])
         self.assertEqual((self.target / "calendar.db").read_bytes(), b"old")
+        self.assertFalse(self.paths.location.exists())
+
+    def test_existing_url_moved_aside_and_restored_on_failure(self):
+        (self.target / "google_ical.bin").write_bytes(b"theirs")
+        relocate(self.conn, self.paths, self.target, copy=True,
+                 now=datetime(2026, 12, 9, 10, 0, 0))
+        self.assertEqual((self.target / "google_ical.bin").read_bytes(), self.URL_BLOB)
+        self.assertEqual(
+            (self.target / "backup" / "google_ical_replaced_20261209_100000.bin").read_bytes(),
+            b"theirs")
+
+    def test_existing_url_and_db_put_back_on_failure(self):
+        (self.target / "google_ical.bin").write_bytes(b"theirs")
+        (self.target / "calendar.db").write_bytes(b"old")
+        with mock.patch.object(relocate_mod, "save_data_dir", side_effect=OSError("denied")):
+            with self.assertRaises(RelocateFailed):
+                relocate(self.conn, self.paths, self.target, copy=True, replace_existing=True,
+                         now=datetime(2026, 12, 9, 10, 0, 0))
+        self.assertEqual(sorted(p.name for p in self.target.iterdir()),
+                         ["calendar.db", "google_ical.bin"])
+        self.assertEqual((self.target / "google_ical.bin").read_bytes(), b"theirs")
+        self.assertEqual((self.target / "calendar.db").read_bytes(), b"old")
+
+    def test_use_existing_copies_url_and_missing_backups(self):
+        c = connect(self.target / "calendar.db")
+        c.close()
+        (self.target / "backup").mkdir()
+        name = list_backups(self.paths.backup_dir)[0].path.name
+        (self.target / "backup" / name).write_bytes(b"keep")
+        create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 7, 9, 0, 0))
+        relocate(self.conn, self.paths, self.target, copy=False)
+        self.assertEqual((self.target / "google_ical.bin").read_bytes(), self.URL_BLOB)
+        self.assertEqual((self.target / "backup" / name).read_bytes(), b"keep")
+        self.assertEqual(len(list((self.target / "backup").glob("calendar_*.db"))), 2)
+
+    def test_use_existing_keeps_their_url(self):
+        connect(self.target / "calendar.db").close()
+        (self.target / "google_ical.bin").write_bytes(b"theirs")
+        relocate(self.conn, self.paths, self.target, copy=False)
+        self.assertEqual((self.target / "google_ical.bin").read_bytes(), b"theirs")
+
+    def test_leftover_tmp_fails_without_touching_it(self):
+        (self.target / "calendar.db.tmp").write_bytes(b"someone's")
+        with self.assertRaises(RelocateFailed):
+            relocate(self.conn, self.paths, self.target, copy=True)
+        self.assertEqual(list(self.target.iterdir()), [self.target / "calendar.db.tmp"])
+        self.assertEqual((self.target / "calendar.db.tmp").read_bytes(), b"someone's")
         self.assertFalse(self.paths.location.exists())
 
     def test_existing_db_broken_fails_and_keeps_location(self):

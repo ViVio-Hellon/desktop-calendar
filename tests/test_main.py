@@ -409,6 +409,7 @@ class TestMainDataFolder(MainTestBase):
     def test_configured_folder_is_used(self):
         data = self.home.parent / "data"
         data.mkdir()
+        connect(data / "calendar.db").close()
         self.write_location(data)
         self.assertEqual(self.run_main(), 0)
         self.assertTrue((data / "calendar.db").exists())
@@ -446,13 +447,54 @@ class TestMainDataFolder(MainTestBase):
         self.assertEqual(Path(saved["data_dir"]), data)
         self.assertEqual(self.instance.released, 1)
 
-    def test_broken_location_uses_default(self):
+    BROKEN_Q = "保存先の記録（location.json）を読めません。\n［はい］既定の場所 {} で開く／［いいえ］終了"
+
+    def test_broken_location_yes_opens_default(self):
         self.home.mkdir(parents=True)
         (self.home / "location.json").write_text("{broken", encoding="utf-8")
         self.assertEqual(self.run_main(), 0)
+        self.messagebox.askyesno.assert_called_once_with(
+            "カレンダー", self.BROKEN_Q.format(self.home))
         self.assertTrue(self.db.exists())
+        saved = json.loads((self.home / "location.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(saved["data_dir"]), self.home.absolute())
+        self.assertIn("broken location.json", self.log_text())
+
+    def test_broken_location_no_exits(self):
+        self.home.mkdir(parents=True)
+        (self.home / "location.json").write_text("{broken", encoding="utf-8")
+        self.messagebox.askyesno.return_value = False
+        self.assertEqual(self.run_main(), 0)
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.mainloop_calls, 0)
+        self.assertEqual((self.home / "location.json").read_text(encoding="utf-8"), "{broken")
+
+    def test_missing_location_asks_nothing(self):
+        self.assertEqual(self.run_main(), 0)
         self.messagebox.askyesno.assert_not_called()
-        self.assertIn("ignored broken location.json", self.log_text())
+        self.assertFalse((self.home / "location.json").exists())
+
+    def test_folder_without_db_is_unavailable(self):
+        data = self.home.parent / "empty"
+        data.mkdir()
+        self.write_location(data)
+        self.messagebox.askyesno.return_value = False
+        self.assertEqual(self.run_main(), 0)
+        self.messagebox.askyesno.assert_called_once_with(
+            "カレンダー", f"保存先 {data} を開けません。\n"
+                         f"［はい］既定の場所 {self.home} で開く／［いいえ］終了")
+        self.assertEqual(list(data.iterdir()), [])
+
+    def test_rewrite_failure_continues_in_default(self):
+        data = self.home.parent / "gone"
+        self.write_location(data)
+        with mock.patch.object(main_mod, "save_data_dir", side_effect=OSError("denied")):
+            self.assertEqual(self.run_main(), 0)
+        self.messagebox.showinfo.assert_called_once_with(
+            "カレンダー", "保存先の記録を書き換えられませんでした（今回は既定の場所で開きます）")
+        self.assertTrue(self.db.exists())
+        self.assertEqual(self.mainloop_calls, 1)
+        self.assertIn("could not rewrite location.json", self.log_text())
 
 
 class TestMainErrors(MainTestBase):

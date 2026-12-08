@@ -23,7 +23,7 @@ from desktop_calendar.win.monitors import get_monitors
 from desktop_calendar.win.msgbox import native_error_box
 from desktop_calendar.core.relocate import is_usable_dir
 from desktop_calendar.win.paths import (
-    app_paths, load_data_dir, resource_path, same_dir, save_data_dir)
+    LocationUnreadable, app_paths, load_data_dir, resource_path, same_dir, save_data_dir)
 from desktop_calendar.win.single_instance import SingleInstance
 from desktop_calendar.win.tray import CommandPump, TrayIcon
 
@@ -38,6 +38,9 @@ UNAVAILABLE_MESSAGE = (
     "新しい版のカレンダーで使ったデータの場合は、アプリを更新してください。\n"
     "詳しくはログを確認してください。\n{log_path}")
 FOLDER_QUESTION = "保存先 {path} を開けません。\n［はい］既定の場所 {default} で開く／［いいえ］終了"
+LOCATION_QUESTION = ("保存先の記録（location.json）を読めません。\n"
+                     "［はい］既定の場所 {default} で開く／［いいえ］終了")
+REWRITE_FAILED = "保存先の記録を書き換えられませんでした（今回は既定の場所で開きます）"
 ICON_NAME = "app.ico"
 
 
@@ -151,6 +154,39 @@ def _apply_window_icon(root: tk.Tk, icon: Path | None) -> None:
         log.debug("could not set the window icon: %s", exc)
 
 
+def _use_default(paths):
+    """location.json を既定に書き換える。書けなくても今回は既定で開く（知らせる）。"""
+    try:
+        save_data_dir(paths.base, paths.base)
+        log.info("data folder reset to the default: %s", paths.base)
+    except OSError as exc:
+        log.error("could not rewrite location.json: %s", exc)
+        messagebox.showinfo(APP_TITLE, REWRITE_FAILED)
+    return paths
+
+
+def _choose_data_folder(s: _Session, paths):
+    """使うデータフォルダの AppPaths。終了を選ばれたら None。黙って既定に切り替えない。"""
+    try:
+        data = load_data_dir(paths.base)
+    except LocationUnreadable:
+        if not messagebox.askyesno(APP_TITLE, LOCATION_QUESTION.format(default=paths.base)):
+            log.info("user chose to exit")
+            return None
+        return _use_default(paths)
+    if same_dir(data, paths.base):
+        return paths
+    # 外付けドライブなどの可能性があるので作らない。予定のファイルが無いのも開けない扱い
+    if is_usable_dir(data) and (data / "calendar.db").is_file():
+        log.info("data folder: %s", data)
+        return app_paths(data=data)
+    log.warning("data folder cannot be opened: %s", data)
+    if not messagebox.askyesno(APP_TITLE, FOLDER_QUESTION.format(path=data, default=paths.base)):
+        log.info("user chose to exit")
+        return None
+    return _use_default(paths)
+
+
 def _run(s: _Session) -> int:
     enable_dpi_awareness()
     paths = app_paths()
@@ -170,20 +206,9 @@ def _run(s: _Session) -> int:
     s.root.title(APP_TITLE)
     s.root.report_callback_exception = s.report_tk_error
 
-    data = load_data_dir(paths.base)
-    if not same_dir(data, paths.base):
-        # 外付けドライブなどの可能性があるので作らない。黙って既定に切り替えもしない
-        if is_usable_dir(data):
-            paths = app_paths(data=data)
-            log.info("data folder: %s", paths.data)
-        else:
-            log.warning("data folder cannot be opened: %s", data)
-            if not messagebox.askyesno(
-                    APP_TITLE, FOLDER_QUESTION.format(path=data, default=paths.base)):
-                log.info("user chose to exit")
-                return 0
-            save_data_dir(paths.base, paths.base)
-            log.info("data folder reset to the default: %s", paths.base)
+    paths = _choose_data_folder(s, paths)
+    if paths is None:
+        return 0
 
     try:
         s.conn = open_with_recovery(paths, ask_restore=_ask_restore, inform=_inform)

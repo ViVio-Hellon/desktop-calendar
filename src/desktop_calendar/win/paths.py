@@ -59,24 +59,27 @@ def _data_root() -> Path:
     return Path.home() / ".local" / "share" / "DesktopCalendar"
 
 
+class LocationUnreadable(Exception):
+    """location.json があるのに読めない・壊れている。"""
+
+
 def load_data_dir(base: Path) -> Path:
-    """location.json のデータフォルダ。無い・壊れていれば base（壊れていればログに残す）。"""
+    """location.json のデータフォルダ。無ければ base。読めない・壊れていれば LocationUnreadable。"""
     path = Path(base) / LOCATION_FILE
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Path(base)
-    except OSError as exc:
-        log.warning("could not read %s; using the default folder: %s", LOCATION_FILE, exc)
-        return Path(base)
+    except (OSError, UnicodeDecodeError) as exc:
+        log.warning("could not read %s: %s", LOCATION_FILE, exc)
+        raise LocationUnreadable() from exc
     try:
         value = json.loads(text)["data_dir"]
         if not isinstance(value, str) or not os.path.isabs(value):
             raise ValueError("data_dir must be an absolute path")
     except (ValueError, KeyError, TypeError) as exc:
-        log.warning("ignored broken %s; using the default folder: %s", LOCATION_FILE,
-                    type(exc).__name__)
-        return Path(base)
+        log.warning("broken %s: %s", LOCATION_FILE, type(exc).__name__)
+        raise LocationUnreadable() from exc
     return Path(value)
 
 

@@ -1187,7 +1187,6 @@ class LocationTests(AppTestBase):
         self.assertEqual((self.existing_asked, self.confirms), (1, []))
         self.assertEqual(self.panel_titles(), ["別の予定"])
         self.assertEqual(app.services.paths.data, self.target)
-        self.assertFalse((self.target / "backup").exists())
 
     def test_existing_db_no_cancels(self):
         self.other_db(self.target, "別の予定")
@@ -1256,6 +1255,21 @@ class LocationTests(AppTestBase):
                              ["今の予定を移す", "そのファイルを使う", "やめる"])
             d.buttons[i].invoke()
             self.assertEqual(d.result, want)
+
+    def test_reconnect_failure_after_move_quits_and_new_db_valid(self):
+        self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        with mock.patch("desktop_calendar.app.database.connect",
+                        side_effect=database.DatabaseUnavailable("locked")):
+            self.move(self.target)
+        self.assertEqual(self.notes, ["データを開けませんでした。終了します。"])
+        self.assertTrue(app._closed)
+        c = database.connect(self.target / "calendar.db")
+        try:
+            self.assertEqual([e.title for e in EventRepository(c).list_by_date(D(2026, 12, 7))],
+                             ["会議"])
+        finally:
+            c.close()
 
     def test_dialog_shows_path_and_default_button_state(self):
         from desktop_calendar.ui.location_dialog import LocationDialog
