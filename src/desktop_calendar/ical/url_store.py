@@ -64,16 +64,21 @@ def _dpapi(data: bytes, *, protect: bool) -> bytes:
         return ctypes.string_at(blob_out.pbData, blob_out.cbData)
     finally:
         kernel32.LocalFree(blob_out.pbData)
+        if protect:
+            ctypes.memset(buf, 0, len(data))
 
 
 def save_url(path: Path, url: str) -> None:
-    if not url.startswith("https://"):
+    if url[:8].lower() != "https://":
         raise ValueError("https:// のURLだけ保存できます")
     path = Path(path)
     blob = _protect(url.encode("utf-8"))
     tmp = path.with_name(path.name + ".tmp")
     try:
-        tmp.write_bytes(blob)
+        with open(tmp, "wb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

@@ -49,3 +49,11 @@ class UrlStoreTest(unittest.TestCase):
         save_url(self.path, URL)
         self.assertNotIn(b"secret-token", self.path.read_bytes())
         self.assertNotIn("secret-token".encode("utf-16-le"), self.path.read_bytes())
+
+
+class UrlStoreCaseTest(unittest.TestCase):
+    def test_uppercase_scheme_ok(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "g.bin"
+            save_url(p, "HTTPS://example.com/a.ics")
+            self.assertEqual(load_url(p), "HTTPS://example.com/a.ics")

@@ -1,6 +1,7 @@
 """iCal の取得（https の GET だけ）。URL はログにも例外にも出さない。"""
 from __future__ import annotations
 
+import http.client
 import urllib.error
 import urllib.request
 
@@ -19,14 +20,14 @@ class FetchError(Exception):
 
 class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://"):
+        if newurl[:8].lower() != "https://":
             raise urllib.error.URLError("redirect to non-https")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def fetch_text(url: str, *, opener=None, timeout: float = DEFAULT_TIMEOUT,
                limit: int = DEFAULT_LIMIT) -> str:
-    if not url.startswith("https://"):
+    if not url[:8].lower() == "https://":
         raise ValueError("https:// のURLだけ取得できます")
     if opener is None:
         opener = urllib.request.build_opener(_HttpsOnlyRedirect)
@@ -36,7 +37,7 @@ def fetch_text(url: str, *, opener=None, timeout: float = DEFAULT_TIMEOUT,
             data = resp.read(limit + 1)
     except urllib.error.HTTPError as exc:  # URLError より先
         raise FetchError("http", exc.code) from None
-    except (OSError, ValueError):  # URLError・timeout・接続切断など（文面は使わない）
+    except (OSError, ValueError, http.client.HTTPException):  # URLError・timeout・接続切断など（文面は使わない）
         raise FetchError("network") from None
     if len(data) > limit:
         raise FetchError("too_large")

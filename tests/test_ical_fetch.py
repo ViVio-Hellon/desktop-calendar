@@ -74,3 +74,34 @@ class FetchTest(unittest.TestCase):
         with self.assertRaises(FetchError) as cm:
             fetch_text(URL, opener=Opener(Resp(b"\xff\xfe\x00bad")))
         self.assertEqual(cm.exception.kind, "decode")
+
+
+class FetchFixesTest(unittest.TestCase):
+    def test_incomplete_read_is_network(self):
+        import http.client
+        for exc in (http.client.IncompleteRead(b"x"), http.client.BadStatusLine("x")):
+            with self.assertRaises(FetchError) as cm:
+                fetch_text(URL, opener=Opener(exc))
+            self.assertEqual(cm.exception.kind, "network")
+
+    def test_incomplete_read_during_read(self):
+        import http.client
+
+        class Bad(Resp):
+            def read(self, n=-1):
+                raise http.client.IncompleteRead(b"x")
+        with self.assertRaises(FetchError) as cm:
+            fetch_text(URL, opener=Opener(Bad(b"")))
+        self.assertEqual(cm.exception.kind, "network")
+
+    def test_redirect_to_http_rejected(self):
+        import urllib.request
+        from desktop_calendar.ical.fetch import _HttpsOnlyRedirect
+        req = urllib.request.Request(URL)
+        with self.assertRaises(urllib.error.URLError):
+            _HttpsOnlyRedirect().redirect_request(
+                req, None, 302, "Found", {}, "http://example.com/x")
+
+    def test_scheme_case_insensitive(self):
+        up = "HTTPS://calendar.google.com/a.ics"
+        self.assertEqual(fetch_text(up, opener=Opener(Resp(b"ok"))), "ok")
