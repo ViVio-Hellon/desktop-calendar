@@ -123,6 +123,21 @@ RRULE:FREQ=WEEKLY;COUNT=3""", extra=NY))
                          [(e.source_key, e.source_hash) for e in b])
         self.assertEqual(len({e.source_hash for e in a}), 4)
 
+    def test_until_utc_tokyo_keeps_last(self) -> None:
+        r = run(cal("UID:t\nDTSTART;TZID=Asia/Tokyo:20261126T190000\n"
+                    "RRULE:FREQ=WEEKLY;UNTIL=20261210T145959Z"), (dt.date(2026, 11, 1), dt.date(2026, 12, 31)))
+        self.assertEqual([e.event_date.day for e in r.events], [26, 3, 10])
+
+    def test_until_utc_new_york_no_extra(self) -> None:
+        r = run(cal("UID:n\nDTSTART;TZID=America/New_York:20261209T020000\n"
+                    "RRULE:FREQ=DAILY;UNTIL=20261211T045959Z", extra=NY),
+                (dt.date(2026, 12, 1), dt.date(2026, 12, 31)))
+        self.assertEqual([e.source_key for e in r.events], ["n|20261209T070000Z", "n|20261210T070000Z"])
+
+    def test_exdate_date_on_timed_series(self) -> None:
+        r = run(cal(WEEKLY + "\nEXDATE;VALUE=DATE:20270111"))
+        self.assertEqual([e.event_date.day for e in r.events], [4, 18, 25])
+
     def test_window(self) -> None:
         self.assertEqual(window(dt.date(2026, 3, 31)), (dt.date(2026, 2, 28), dt.date(2027, 3, 31)))
         self.assertEqual(window(dt.date(2028, 2, 29)), (dt.date(2028, 1, 29), dt.date(2029, 2, 28)))

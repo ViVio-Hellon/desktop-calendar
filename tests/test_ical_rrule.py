@@ -11,8 +11,8 @@ T = dt.datetime
 LIMIT = D(2030, 12, 31)
 
 
-def take(rule, start, n=100, limit=LIMIT):
-    return list(islice(occurrences(rule, start, limit), n))
+def take(rule, start, n=100, limit=LIMIT, to_utc=None):
+    return list(islice(occurrences(rule, start, limit, to_utc), n))
 
 
 class RruleTest(unittest.TestCase):
@@ -58,6 +58,11 @@ class RruleTest(unittest.TestCase):
         got = take("FREQ=DAILY;UNTIL=20270103T090000Z", T(2027, 1, 1, 9))
         self.assertEqual(got, [T(2027, 1, 1, 9), T(2027, 1, 2, 9), T(2027, 1, 3, 9)])
 
+    def test_until_utc_with_converter(self) -> None:
+        to_utc = lambda v: v - dt.timedelta(hours=9)  # noqa: E731
+        got = take("FREQ=DAILY;UNTIL=20270102T100000Z", T(2027, 1, 1, 19), to_utc=to_utc)
+        self.assertEqual(got, [T(2027, 1, 1, 19), T(2027, 1, 2, 19)])
+
     def test_until_date(self) -> None:
         got = take("FREQ=DAILY;UNTIL=20270102", D(2027, 1, 1))
         self.assertEqual(got, [D(2027, 1, 1), D(2027, 1, 2)])
@@ -74,7 +79,8 @@ class RruleTest(unittest.TestCase):
         self.assertEqual(got, [D(2027, 1, 3), D(2027, 1, 12), D(2027, 1, 17), D(2027, 1, 26)])
 
     def test_unsupported(self) -> None:
-        for rule in ("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", "FREQ=HOURLY", "FREQ=YEARLY;BYWEEKNO=1"):
+        for rule in ("FREQ=MONTHLY;BYDAY=MO;BYSETPOS=1", "FREQ=HOURLY", "FREQ=YEARLY;BYWEEKNO=1",
+                     "FREQ=YEARLY;BYMONTH=13"):
             with self.assertRaises(Unsupported, msg=rule):
                 occurrences(rule, D(2027, 1, 1), LIMIT)
 

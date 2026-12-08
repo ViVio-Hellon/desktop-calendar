@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 _DAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
 _BYDAY = re.compile(r"^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$")
@@ -79,8 +79,13 @@ def _in_month(year: int, month: int, start: dt.date, bymonthday: list[int] | Non
 
 
 def occurrences(rule: str, dtstart: dt.date | dt.datetime,
-                until_limit: dt.date) -> Iterator[dt.date | dt.datetime]:
-    """dtstart（を含む）からの回を順に返す。until_limit より後の日は出さない。"""
+                until_limit: dt.date,
+                to_utc: Callable[[dt.datetime], dt.datetime] | None = None,
+                ) -> Iterator[dt.date | dt.datetime]:
+    """dtstart（を含む）からの回を順に返す。until_limit より後の日は出さない。
+
+    UNTIL が UTC（...Z）で to_utc があれば、各回を to_utc で UTC に直して比べる。
+    """
     r = _parse(rule)
     interval = max(1, int(r.get("INTERVAL", "1")))
     count = int(r["COUNT"]) if "COUNT" in r else None
@@ -88,13 +93,16 @@ def occurrences(rule: str, dtstart: dt.date | dt.datetime,
     bydays = _bydays(r["BYDAY"]) if "BYDAY" in r else None
     bymonthday = [int(x) for x in r["BYMONTHDAY"].split(",")] if "BYMONTHDAY" in r else None
     bymonth = [int(x) for x in r["BYMONTH"].split(",")] if "BYMONTH" in r else None
+    if bymonth is not None and any(not 1 <= mo <= 12 for mo in bymonth):
+        raise Unsupported("BYMONTH")
+    utc_until = to_utc if r.get("UNTIL", "").endswith("Z") and isinstance(dtstart, dt.datetime) else None
     wkst = _DAYS.get(r.get("WKST", "MO"), 0)
     return _generate(r["FREQ"], dtstart, until_limit, interval, count, until,
-                     bydays, bymonthday, bymonth, wkst)
+                     bydays, bymonthday, bymonth, wkst, utc_until)
 
 
 def _generate(freq, dtstart, until_limit, interval, count, until,
-              bydays, bymonthday, bymonth, wkst) -> Iterator[dt.date | dt.datetime]:
+              bydays, bymonthday, bymonth, wkst, utc_until=None) -> Iterator[dt.date | dt.datetime]:
     timed = isinstance(dtstart, dt.datetime)
     start = dtstart.date() if timed else dtstart
     if isinstance(until, dt.datetime) and not timed:
@@ -134,7 +142,7 @@ def _generate(freq, dtstart, until_limit, interval, count, until,
                     cands |= _in_month(y, mo, start, bymonthday, bydays)
         if period_start > until_limit:
             return
-        if until is not None and period_start > (until.date() if timed else until):
+        if until is not None and period_start > (until.date() + dt.timedelta(days=1) if timed else until):
             return
         for day in sorted(cands):
             if day < start or day > until_limit:
@@ -142,7 +150,7 @@ def _generate(freq, dtstart, until_limit, interval, count, until,
             if bymonth is not None and day.month not in bymonth:
                 continue
             occ = dt.datetime.combine(day, dtstart.time()) if timed else day
-            if until is not None and occ > until:
+            if until is not None and (utc_until(occ) if utc_until else occ) > until:
                 return
             yield occ
             emitted += 1

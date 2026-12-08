@@ -131,12 +131,18 @@ def _expand_master(ev: VEvent, ovs: list[VEvent], win, zones, local_tz):
         return [], 0
     by_key = {_key(o.recurrence_id, zones, local_tz): o for o in ovs}
     excluded = {_key(m, zones, local_tz) for m in ev.exdates}
+    excluded_days = {m.value for m in ev.exdates if not isinstance(m.value, dt.datetime)}
+
+    def to_utc(value: dt.datetime) -> dt.datetime:
+        local = to_local(Moment(value, ev.start.tzid, ev.start.is_utc), zones, local_tz)
+        return local.replace(tzinfo=local_tz).astimezone(dt.timezone.utc).replace(tzinfo=None)
+
     unsupported = 0
     if ev.rrule is None:
         starts = [ev.start.value]
     else:
         try:
-            starts = list(occurrences(ev.rrule, ev.start.value, win[1]))
+            starts = list(occurrences(ev.rrule, ev.start.value, win[1], to_utc))
         except Unsupported:
             starts, unsupported = [ev.start.value], 1
     out: list[ImportedEvent] = []
@@ -144,7 +150,7 @@ def _expand_master(ev: VEvent, ovs: list[VEvent], win, zones, local_tz):
     for value in starts:
         m = Moment(value, ev.start.tzid, ev.start.is_utc)
         key = _key(m, zones, local_tz)
-        if key in excluded:
+        if key in excluded or (isinstance(value, dt.datetime) and value.date() in excluded_days):
             continue
         ov = by_key.get(key)
         if ov is not None:
