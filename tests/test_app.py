@@ -327,6 +327,18 @@ class WindowTests(AppTestBase):
         with self.assertRaises(tk.TclError):
             self.root.winfo_exists()
 
+    def test_start_brings_window_to_front(self):
+        """起動したら窓を前面に出す（Windows で他の窓の後ろ・タスクバーだけに隠れない）。"""
+        fronted = []
+        services = AppServices(paths=self.paths, autostart=self.autostart, tray_available=True,
+                               bring_to_front=lambda root: fronted.append(root.state()))
+        self.app = CalendarApp(self.root, self.conn, Settings(), services,
+                               today=lambda: self.today, ask_event=self._ask,
+                               confirm=self._confirm, notify=self.notes.append,
+                               choose_backup=self._choose)
+        self.root.update()
+        self.assertEqual(fronted, ["normal"])
+
     def test_start_shown_even_if_hidden_before(self):
         """前回トレイに隠したまま終わっても、起動したら必ず窓を出す。"""
         self.make_app(Settings(visible=False), tray=True)
