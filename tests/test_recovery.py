@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 from desktop_calendar.core.backup import create_backup
 from desktop_calendar.core.database import DatabaseUnavailable, connect
@@ -99,6 +100,24 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual((self.asked, self.informed), ([], []))
         self.assertEqual(self.paths.db.read_bytes(), before)
         self.assertEqual(self._broken(), [])
+
+    def test_operational_error_is_unavailable_and_not_quarantined(self):
+        """ロック・開けない（sqlite3.OperationalError）は隔離しない。"""
+        connect(self.paths.db).close()
+        before = self.paths.db.read_bytes()
+        busy = mock.MagicMock(name="conn")
+        busy.execute.side_effect = sqlite3.OperationalError("database is locked")
+        for effect in (sqlite3.OperationalError("unable to open database file"), [busy]):
+            with self.subTest(effect=effect):
+                with mock.patch("desktop_calendar.core.database.sqlite3.connect",
+                                side_effect=effect):
+                    with self.assertRaises(DatabaseUnavailable):
+                        open_with_recovery(self.paths, ask_restore=self.asked.append,
+                                           inform=self.informed.append, now=lambda: NOW)
+                self.assertEqual((self.asked, self.informed), ([], []))
+                self.assertEqual(self.paths.db.read_bytes(), before)
+                self.assertEqual(self._broken(), [])
+        busy.close.assert_called_once_with()
 
     def test_empty_backup_is_restore_failure(self):
         self.paths.backup_dir.mkdir()

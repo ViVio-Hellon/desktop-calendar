@@ -69,6 +69,48 @@ class BackupTest(unittest.TestCase):
         self.assertEqual(sorted(e.title for e in EventRepository(old).list_by_date(D)),
                          ["A", "B"])
 
+    def test_restore_from_folder_with_uri_special_characters(self):
+        """データの場所に # や % があっても読み取り専用の確認で開ける。"""
+        for name in ("a#b", "c%20d", "e%f"):
+            with self.subTest(name=name):
+                home = self.root / name
+                home.mkdir()
+                db, bdir = home / "calendar.db", home / "backup"
+                conn = connect(db)
+                EventRepository(conn).add("A", D)
+                bk = create_backup(conn, bdir, self.t0)
+                EventRepository(conn).add("B", D)
+                conn.close()
+                restore_backup(bk, db, bdir, self.t0)
+                conn = connect(db)
+                self.addCleanup(conn.close)
+                self.assertEqual([e.title for e in EventRepository(conn).list_by_date(D)],
+                                 ["A"])
+
+    def test_restore_succeeds_even_if_temp_cleanup_fails(self):
+        """置き換えの後で一時フォルダを消せなくても（ウイルス対策の掴みなど）復元は成功。"""
+        repo = EventRepository(self.conn)
+        repo.add("A", D)
+        bk = create_backup(self.conn, self.bdir, self.t0)
+        repo.add("B", D)
+        self.conn.close()
+        real_rmtree = backup_mod.tempfile._rmtree
+
+        def busy_rmtree(path, *args, onexc=None, **kwargs):
+            if onexc is None:
+                return real_rmtree(path, *args, **kwargs)
+            try:
+                raise OSError("busy")
+            except OSError as exc:  # rmtree と同じく except の中で呼ぶ（中で raise し直す）
+                onexc(os.rmdir, path, exc)
+
+        with mock.patch.object(backup_mod.tempfile, "_rmtree", busy_rmtree):
+            saved = restore_backup(bk, self.db, self.bdir, self.t0 + timedelta(hours=1))
+        self.assertTrue(saved.name.startswith("before_restore_"))
+        conn = connect(self.db)
+        self.addCleanup(conn.close)
+        self.assertEqual([e.title for e in EventRepository(conn).list_by_date(D)], ["A"])
+
     def test_restore_rejects_corrupt_backup(self):
         self.bdir.mkdir()
         bad = self.bdir / "calendar_20260101_000000.db"

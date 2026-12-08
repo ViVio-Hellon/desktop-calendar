@@ -98,7 +98,8 @@ def _require_existing_schema(path: Path) -> None:
     if path.stat().st_size == 0:
         raise DatabaseCorrupt("backup is empty")
     try:
-        ro = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        # as_uri() は # % ? などを百分率符号化する（そのまま埋め込むと別のファイル名になる）
+        ro = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
         try:
             version = ro.execute("PRAGMA user_version").fetchone()[0]
             has_events = ro.execute(
@@ -119,7 +120,8 @@ def restore_backup(backup: Path, db_path: Path, backup_dir: Path,
     backup は一時コピーで検証する（原本は変更しない）。不正なら DatabaseError
     を送出し、現 DB は無変更。戻り値は復元前 DB の退避先（現 DB が無ければ None）。
     """
-    with tempfile.TemporaryDirectory(dir=db_path.parent) as tmp:
+    # 置き換えの後で一時フォルダを消せなくても（ウイルス対策の掴みなど）復元は済んでいる
+    with tempfile.TemporaryDirectory(dir=db_path.parent, ignore_cleanup_errors=True) as tmp:
         checked = Path(tmp) / "checked.db"
         shutil.copy2(backup, checked)
         _require_existing_schema(checked)
