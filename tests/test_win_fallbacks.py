@@ -3,6 +3,7 @@ import ctypes
 import queue
 import sys
 import threading
+import tkinter as tk
 import types
 import unittest
 from ctypes import wintypes
@@ -225,6 +226,26 @@ class CommandPumpTest(unittest.TestCase):
             self._pump_until(lambda: got == ["boom", "show"])
         pump.stop()
 
+    def test_commands_during_modal_handler_are_dispatched(self):
+        """ハンドラーがモーダル（入れ子のイベントループ）の間に来た命令も、その間に渡す。"""
+        q = queue.Queue()
+        got = []
+
+        def handler(cmd):
+            got.append(cmd)
+            if cmd == "restore":
+                q.put("quit")  # ダイアログ表示中にトレイで「終了」
+                dialog = tk.Toplevel(self.root)
+                self.root.after(300, dialog.destroy)
+                self.root.wait_window(dialog)
+                got.append("restore closed")
+
+        pump = CommandPump(self.root, q, handler, interval_ms=10)
+        q.put("restore")
+        self._pump_until(lambda: "restore closed" in got and "quit" in got)
+        self.assertEqual(got, ["restore", "quit", "restore closed"])
+        pump.stop()
+
     def test_root_destroyed_stops_without_dispatch(self):
         q = queue.Queue()
         got = []
@@ -270,6 +291,7 @@ def _fake_api():
     u.DefWindowProcW.return_value = 42
     u.CreatePopupMenu.return_value = MENU
     u.TrackPopupMenu.return_value = 0
+    u.GetSystemMetrics.return_value = 16
 
     def post(hwnd, msg, wparam, lparam):
         if msg == tray.WM_CLOSE:
@@ -344,6 +366,23 @@ class TrayWithFakeApiTest(unittest.TestCase):
         self.assertEqual(icon._nid.szTip, "T")
         icon.stop()
         self.api.user32.DestroyIcon.assert_called_once_with(0x99)
+
+    def test_icon_file_is_loaded_at_small_icon_size(self):
+        """高DPI（125%・150%）では小アイコンの大きさで読み込む。取れなければ 16。"""
+        u = self.api.user32
+        u.LoadImageW.return_value = 0x99
+        for metrics, expected in (({tray.SM_CXSMICON: 24, tray.SM_CYSMICON: 24}, 24),
+                                  ({tray.SM_CXSMICON: 0, tray.SM_CYSMICON: 0}, 16)):
+            with self.subTest(metrics=metrics):
+                u.LoadImageW.reset_mock()
+                u.GetSystemMetrics.side_effect = metrics.get
+                icon = TrayIcon(self.cmds.append, icon_path=Path("C:/x/app.ico"))
+                self.addCleanup(icon.stop)
+                self.assertIs(icon.start(), True)
+                u.LoadImageW.assert_called_once_with(
+                    None, str(Path("C:/x/app.ico")), tray.IMAGE_ICON, expected, expected,
+                    tray.LR_LOADFROMFILE)
+                icon.stop()
 
     def test_add_failure_keeps_loop_and_taskbar_created_readds(self):
         """NIM_ADD が全部失敗しても窓とループは残り、TaskbarCreated で登録し直す。"""

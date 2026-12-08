@@ -43,6 +43,9 @@ TPM_RETURNCMD = 0x100
 
 IMAGE_ICON = 1
 LR_LOADFROMFILE = 0x10
+SM_CXSMICON = 49
+SM_CYSMICON = 50
+SMALL_ICON_DEFAULT = 16
 IDI_APPLICATION = 32512
 ERROR_CLASS_ALREADY_EXISTS = 1410
 
@@ -148,11 +151,24 @@ def _api() -> SimpleNamespace:
           ctypes.c_int, ctypes.c_int, wt.UINT)
     proto(u.LoadIconW, wt.HICON, wt.HINSTANCE, ctypes.c_void_p)  # MAKEINTRESOURCE を渡す
     proto(u.DestroyIcon, wt.BOOL, wt.HICON)
+    proto(u.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
     proto(s.Shell_NotifyIconW, wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
 
     return SimpleNamespace(user32=u, shell32=s, kernel32=k, WNDPROC=WNDPROC,
                            WNDCLASSW=WNDCLASSW, NOTIFYICONDATAW=NOTIFYICONDATAW,
                            MSG=wt.MSG, POINT=wt.POINT)
+
+
+def _small_icon_size(user32) -> tuple[int, int]:
+    """トレイの小アイコンの大きさ（高DPIでは 20・24 など）。取れなければ 16。"""
+    size = []
+    for index in (SM_CXSMICON, SM_CYSMICON):
+        try:
+            v = user32.GetSystemMetrics(index)
+        except Exception:
+            v = 0
+        size.append(v if isinstance(v, int) and v > 0 else SMALL_ICON_DEFAULT)
+    return size[0], size[1]
 
 
 class TrayIcon:
@@ -316,7 +332,8 @@ class TrayIcon:
     def _load_icon(self) -> tuple[int | None, bool]:
         u = _api().user32
         if self._icon_path is not None:
-            h = u.LoadImageW(None, str(self._icon_path), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+            cx, cy = _small_icon_size(u)
+            h = u.LoadImageW(None, str(self._icon_path), IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
             if h:
                 return h, True
             log.warning("could not load tray icon file; using default icon")
@@ -467,6 +484,9 @@ class CommandPump:
         if not alive:
             self._stopped = True
             return
+        # 先に次回を予約する。ハンドラーがモーダルを開いている（入れ子のイベントループ）間も
+        # 命令を受け取り、その間の扱いはハンドラー側（表示中は「表示する」以外を無視）に任せる
+        self._schedule()
         while not self._stopped:
             try:
                 cmd = self._queue.get_nowait()
@@ -476,5 +496,3 @@ class CommandPump:
                 self._handler(cmd)
             except Exception:
                 log.exception("command handler failed: %s", cmd)
-        if not self._stopped:
-            self._schedule()
