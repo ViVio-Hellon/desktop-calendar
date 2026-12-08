@@ -58,6 +58,8 @@ Windows のデスクトップの片隅に小さく常駐し、日付と簡単な
 
 ### EXE形式
 
+> 2026-12-08 設計書（`2026-12-08-build-and-distribution-design.md`）で **onedir に変更**した（GitHub Actions でビルド）。以下は当初の検討。
+
 | 方法 | 判断 |
 |------|------|
 | **PyInstaller onefile（第一候補）** | 「EXE単体」要件に合う。起動時に一時展開が入る |
@@ -173,7 +175,7 @@ onefile の起動時間を実機で計測し、体感で遅い（目安3秒超�
 
 ### 6.3 自動起動（`win/autostart.py`）
 - `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` に値名 `DesktopCalendar`
-- 値: EXE 実行時は `"<EXEのフルパス>"`、ソース実行時は `"<pythonw.exe>" -m desktop_calendar`
+- 値: EXE 実行時は `"<EXEのフルパス>"`、ソース実行時は `"<pythonw.exe>" "<repo>\run.pyw"`
 - 設定画面は持たず、トレイメニューの ✓ で切り替え。状態はレジストリを正とする（EXE を移動したら、起動時にパスを更新する）
 
 ### 6.4 常に手前
@@ -222,7 +224,7 @@ update(id, title, event_date, start_time, memo)
 delete(id)
 get(id) -> Event | None
 list_by_date(date) -> list[Event]          # §5.5 の順
-dates_with_events(year, month) -> set[date] # 前後月の表示分も含む範囲で使う
+dates_with_events(start, end) -> set[date]  # 前後月の表示分も含む範囲を呼び出し側が渡す
 ```
 
 入力検証は `core/validation.py` に置き、画面と保存処理の両方から使う。

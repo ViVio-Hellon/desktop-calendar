@@ -466,6 +466,8 @@ def test_panel_keys(self):                      # 行を選択して <Return> �
 
 ### Task 12: 機能別テストの総点検と実機確認手順書
 
+> 2026-12-08 の計画 `2026-12-08-build-and-distribution.md` に置き換え。
+
 **Files:**
 - Create: `docs/windows-test-checklist.md`, `README.md`
 - Modify: `requirements.md`（進捗表、§11 変更履歴）
@@ -483,6 +485,8 @@ def test_panel_keys(self):                      # 行を選択して <Return> �
 ## フェーズ5（工程9: EXE化）
 
 ### Task 13: アイコンと PyInstaller ビルド
+
+> 2026-12-08 の計画 `2026-12-08-build-and-distribution.md` に置き換え。
 
 **Files:**
 - Create: `tools/make_icon.py`, `assets/app.ico`, `build.bat`, `tests/test_icon.py`
