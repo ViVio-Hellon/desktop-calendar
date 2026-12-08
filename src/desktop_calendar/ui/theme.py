@@ -1,6 +1,7 @@
 """色とフォントの定義（他所で直書きしない）。"""
 from __future__ import annotations
 
+import tkinter as tk
 import tkinter.font as tkfont
 from typing import Iterable
 
@@ -19,6 +20,8 @@ DOT = "#555B66"
 RULE = "#E6E6EA"
 
 FONT_FAMILIES = ("Yu Gothic UI", "Meiryo UI")
+
+BASE_DPI = 96  # Windows の表示スケール 100%
 
 _FG = {
     ("holiday", True): SUN,
@@ -40,6 +43,22 @@ def pick_font_family(available: Iterable[str]) -> str | None:
         if family in names:
             return family
     return None
+
+
+def ui_scale(widget) -> float:
+    """画素で決めた大きさに掛ける倍率（96 dpi = 1.0、1 未満にはしない）。
+
+    フォントは Tk が DPI に合わせて大きくするが、画素の定数はそのままなので揃える。
+    """
+    try:
+        return max(1.0, float(widget.winfo_fpixels("1i")) / BASE_DPI)
+    except tk.TclError:
+        return 1.0
+
+
+def scaled(pixels: float, scale: float) -> int:
+    """100% のときの画素数を倍率に合わせる（倍率 1.0 ならそのまま）。"""
+    return int(round(pixels * scale))
 
 
 def fonts(root) -> dict[str, tkfont.Font]:

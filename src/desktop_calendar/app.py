@@ -15,7 +15,8 @@ from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups
 from desktop_calendar.core.calendar_grid import clamp, grid_range, month_holidays, move_selection
 from desktop_calendar.core.geometry import Rect, place_window
 from desktop_calendar.core.repository import EventRepository
-from desktop_calendar.core.settings import MIN_HEIGHT, MIN_WIDTH, Settings, save_settings
+from desktop_calendar.core.settings import (
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Settings, save_settings)
 from desktop_calendar.ui import theme
 from desktop_calendar.ui.backup_picker import ask_backup
 from desktop_calendar.ui.calendar_view import CalendarView
@@ -80,13 +81,15 @@ class CalendarApp:
 
         root.title(APP_TITLE)
         root.configure(bg=theme.BG)
+        self._scale = theme.ui_scale(root)  # 高DPIで画素の大きさを揃える（100% は 1.0）
+        px = self._px
         self.view = CalendarView(root, on_shift=self.shift_month, on_today=self.go_today,
                                  on_select=self.select, on_activate=self.add_event)
         self.panel = DayPanel(root, on_add=self.add_event, on_edit=self.edit_event,
                               on_delete=self.delete_event)
         root.grid_columnconfigure(0, weight=1)
-        root.grid_rowconfigure(0, weight=6, minsize=200)
-        root.grid_rowconfigure(1, weight=4, minsize=110)  # 予定3行＋見出し
+        root.grid_rowconfigure(0, weight=6, minsize=px(200))
+        root.grid_rowconfigure(1, weight=4, minsize=px(110))  # 予定3行＋見出し
         self.view.grid(row=0, column=0, sticky="nsew")
         self.panel.grid(row=1, column=0, sticky="nsew")
 
@@ -358,9 +361,18 @@ class CalendarApp:
             screen = Rect(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
             monitors, work = [screen], screen
         s = self.settings
-        x, y, w, h = place_window(s.x, s.y, s.width, s.height, monitors, work)
+        px = self._px
+        # 既定・最小サイズは表示倍率に合わせる。保存したサイズは保存した画素数のまま
+        width = s.width if s.width is not None else px(DEFAULT_WIDTH)
+        height = s.height if s.height is not None else px(DEFAULT_HEIGHT)
+        min_w, min_h = px(MIN_WIDTH), px(MIN_HEIGHT)
+        x, y, w, h = place_window(s.x, s.y, width, height, monitors, work,
+                                  min_w=min_w, min_h=min_h)
         self.root.geometry(f"{w}x{h}+{x}+{y}")
-        self.root.minsize(MIN_WIDTH, MIN_HEIGHT)
+        self.root.minsize(min_w, min_h)
+
+    def _px(self, pixels: float) -> int:
+        return theme.scaled(pixels, self._scale)
 
     def _capture_geometry(self) -> bool:
         """通常表示のときだけ現在の位置・サイズを設定へ写す（最小化中の座標は保存しない）。"""

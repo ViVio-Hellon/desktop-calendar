@@ -1,6 +1,7 @@
 import tempfile
 import time
 import tkinter as tk
+from tkinter import ttk
 import unittest
 from datetime import date, datetime
 from pathlib import Path
@@ -13,10 +14,13 @@ from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups
 from desktop_calendar.core.geometry import Rect
 from desktop_calendar.core.repository import EventRepository
 from desktop_calendar.core.settings import Settings, load_settings
+from desktop_calendar.ui import theme
 from desktop_calendar.ui.event_dialog import DialogResult
 from desktop_calendar.win.paths import AppPaths
 
 D = date
+DPI_100 = 96 / 72   # tk scaling（1pt あたりの画素数）: Windows の表示スケール 100%
+DPI_150 = 144 / 72  # 150%
 
 
 class FakeAutostart:
@@ -364,6 +368,7 @@ class WindowTests(AppTestBase):
         self.assertTrue(int(self.root.attributes("-topmost")))
 
     def test_initial_geometry_uses_place_window(self):
+        self.root.tk.call("tk", "scaling", DPI_100)  # Windows の 100%（96 dpi）
         mons = ([Rect(0, 0, 1280, 1024)], Rect(0, 0, 1280, 984))
         self.make_app(Settings(x=5000, y=5000), monitors=lambda: mons)
         self.assertEqual(self.root.geometry(), "260x430+1004+16")
@@ -442,6 +447,81 @@ class WindowTests(AppTestBase):
     def test_bring_to_front_defaults_to_none(self):
         services = AppServices(paths=self.paths, autostart=self.autostart)
         self.assertIsNone(services.bring_to_front)
+
+
+class HighDpiTests(AppTestBase):
+    """高DPI: 既定・最小サイズと画素で決めた大きさを表示倍率に合わせる（100% は従来どおり）。"""
+
+    MONS = ([Rect(0, 0, 3840, 2160)], Rect(0, 0, 3840, 2100))
+
+    def make_scaled_app(self, scaling, settings=None):
+        self.root.tk.call("tk", "scaling", scaling)
+        return self.make_app(settings or Settings(), monitors=lambda: self.MONS)
+
+    def size(self):
+        w, h = self.root.geometry().split("+")[0].split("x")
+        return int(w), int(h)
+
+    def test_100_percent_is_unchanged(self):
+        self.repo.add("会議", self.today)  # 今日の丸と予定の点を描かせる
+        app = self.make_scaled_app(DPI_100)
+        self.assertEqual(self.size(), (260, 430))
+        self.assertEqual(self.root.minsize(), (220, 360))
+        self.assertEqual(self.root.grid_rowconfigure(0)["minsize"], 200)
+        self.assertEqual(self.root.grid_rowconfigure(1)["minsize"], 110)
+        style = ttk.Style(self.root)
+        self.assertEqual(int(style.lookup("Day.Treeview", "rowheight")), 22)
+        self.assertEqual(app.panel.tree.column("time", "width"), 48)
+        cv = app.view.canvas
+        self.assertEqual(cv.coords(cv.find_withtag("rule")[0])[1], 20)
+        self.assertEqual(self._oval_size(cv, "dot"), 5)
+        self.assertLessEqual(self._oval_size(cv, "today"), 24)
+
+    def test_150_percent_scales_default_and_minimum(self):
+        self.repo.add("会議", self.today)
+        app = self.make_scaled_app(DPI_150)
+        w, h = self.size()
+        self.assertAlmostEqual(w, 390, delta=1)
+        self.assertAlmostEqual(h, 645, delta=1)
+        mw, mh = self.root.minsize()
+        self.assertAlmostEqual(mw, 330, delta=1)
+        self.assertAlmostEqual(mh, 540, delta=1)
+        self.assertAlmostEqual(self.root.grid_rowconfigure(0)["minsize"], 300, delta=1)
+        self.assertAlmostEqual(self.root.grid_rowconfigure(1)["minsize"], 165, delta=1)
+        self.assertAlmostEqual(app.panel.tree.column("time", "width"), 72, delta=1)
+        cv = app.view.canvas
+        self.assertAlmostEqual(cv.coords(cv.find_withtag("rule")[0])[1], 30, delta=1)
+        self.assertAlmostEqual(self._oval_size(cv, "dot"), 7.5, delta=0.1)
+        self.assertGreater(self._oval_size(cv, "today"), 24)
+        self.assertLessEqual(self._oval_size(cv, "today"), 36.1)
+
+    def test_saved_size_stays_in_saved_pixels(self):
+        self.make_scaled_app(DPI_150, Settings(x=100, y=120, width=400, height=600))
+        self.assertEqual(self.root.geometry(), "400x600+100+120")
+
+    def test_header_fits_and_rows_not_clipped_at_100_percent(self):
+        self._assert_fits(self.make_scaled_app(DPI_100))
+
+    def test_header_fits_and_rows_not_clipped_at_150_percent(self):
+        self._assert_fits(self.make_scaled_app(DPI_150))
+
+    def _assert_fits(self, app):
+        """既定サイズで見出しの部品が全部表示され、切れずに収まる。予定の行も文字が切れない。"""
+        v = app.view
+        head = v.title_label.master
+        for w in (v.prev_btn, v.title_label, v.next_btn, v.today_btn):
+            self.assertTrue(w.winfo_ismapped(), w)
+            self.assertGreaterEqual(w.winfo_width(), w.winfo_reqwidth(), w)
+            self.assertGreaterEqual(w.winfo_x(), 0, w)
+            self.assertLessEqual(w.winfo_x() + w.winfo_width(), head.winfo_width(), w)
+        font = theme.fonts(self.root)["day"]
+        rowheight = int(ttk.Style(self.root).lookup("Day.Treeview", "rowheight"))
+        self.assertGreaterEqual(rowheight, font.metrics("linespace") + 2)
+
+    @staticmethod
+    def _oval_size(cv, tag):
+        x0, _y0, x1, _y1 = cv.coords(cv.find_withtag(tag)[0])
+        return x1 - x0
 
 
 class TrayCommandTests(AppTestBase):

@@ -56,6 +56,12 @@ class PlaceWindowTest(unittest.TestCase):
         _, _, w, h = place_window(None, None, 260, 430, [work], work)
         self.assertEqual((w, h), (MIN_WIDTH, MIN_HEIGHT))
 
+    def test_scaled_minimum(self):
+        """表示倍率に合わせた最小サイズを渡せる（150%: 330x540）。"""
+        work = Rect(0, 0, 1920, 1040)
+        _, _, w, h = place_window(None, None, 260, 430, [work], work, min_w=330, min_h=540)
+        self.assertEqual((w, h), (330, 540))
+
 
 class FitInAreaTest(unittest.TestCase):
     AREA = Rect(1920, 0, 3840, 1040)  # 右側のモニター（下にタスクバー）

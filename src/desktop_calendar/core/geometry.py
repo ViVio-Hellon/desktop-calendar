@@ -23,10 +23,11 @@ def _intersects(a: Rect, b: Rect) -> bool:
 
 
 def place_window(x: int | None, y: int | None, w: int, h: int,
-                 monitors: list[Rect], work_area: Rect) -> tuple[int, int, int, int]:
+                 monitors: list[Rect], work_area: Rect, *,
+                 min_w: int = MIN_WIDTH, min_h: int = MIN_HEIGHT) -> tuple[int, int, int, int]:
     """保存位置が画面外なら主モニター右上（作業領域内）へ。サイズは作業領域に収める。"""
-    w = max(min(w, work_area.right - work_area.left), MIN_WIDTH)
-    h = max(min(h, work_area.bottom - work_area.top), MIN_HEIGHT)
+    w = max(min(w, work_area.right - work_area.left), min_w)
+    h = max(min(h, work_area.bottom - work_area.top), min_h)
     if x is not None and y is not None:
         strip = Rect(x, y, x + w, y + TITLE_STRIP)
         if any(_intersects(strip, m) for m in monitors):

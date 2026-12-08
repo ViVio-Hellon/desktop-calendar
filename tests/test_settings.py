@@ -6,7 +6,8 @@ from unittest import mock
 from pathlib import Path
 
 from desktop_calendar.core.settings import (
-    MIN_HEIGHT, MIN_WIDTH, Settings, load_settings, save_settings,
+    DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Settings, load_settings,
+    save_settings,
 )
 
 
@@ -64,7 +65,7 @@ class SettingsTest(unittest.TestCase):
     def test_per_field_fallback(self):
         self.path.write_text('{"width": "abc", "topmost": true}', encoding="utf-8")
         s = load_settings(self.path)
-        self.assertEqual(s.width, 260)
+        self.assertIsNone(s.width)  # 既定の大きさ（表示倍率に合わせて画面側で決める）
         self.assertTrue(s.topmost)
 
     def test_type_strictness(self):
@@ -76,7 +77,13 @@ class SettingsTest(unittest.TestCase):
         self.assertTrue(s.visible)
         self.assertIsNone(s.x)
         self.assertEqual(s.y, 5)
-        self.assertEqual(s.width, 260)
+        self.assertIsNone(s.width)
+
+    def test_default_size_is_unset(self):
+        """既定の大きさは保存値なし（None）。画面側で 260x430 を表示倍率に合わせて使う。"""
+        s = Settings()
+        self.assertEqual((s.width, s.height), (None, None))
+        self.assertEqual((DEFAULT_WIDTH, DEFAULT_HEIGHT), (260, 430))
 
     def test_small_size_raised_to_minimum(self):
         self.path.write_text('{"width": 100, "height": 10}', encoding="utf-8")

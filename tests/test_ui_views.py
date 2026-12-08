@@ -141,5 +141,28 @@ class DayPanelTests(unittest.TestCase):
         self.assertEqual(self.added, [1])
 
 
+class DayPanelScaleTests(unittest.TestCase):
+    """列幅は表示倍率に合わせる（100% は 48・120 のまま）。"""
+
+    def setUp(self):
+        self.root = make_root()
+
+    def tearDown(self):
+        self.root.destroy()
+
+    def _widths(self, scaling):
+        self.root.tk.call("tk", "scaling", scaling)
+        p = DayPanel(self.root, on_add=lambda: None, on_edit=lambda i: None,
+                     on_delete=lambda i: None)
+        return p.tree.column("time", "width"), p.tree.column("title", "width")
+
+    def test_column_widths_at_100_percent(self):
+        self.assertEqual(self._widths(96 / 72), (48, 120))
+
+    def test_column_widths_at_150_percent(self):
+        tw, cw = self._widths(144 / 72)
+        self.assertAlmostEqual(tw, 72, delta=1)
+        self.assertAlmostEqual(cw, 180, delta=1)
+
 if __name__ == "__main__":
     unittest.main()

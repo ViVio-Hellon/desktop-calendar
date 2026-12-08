@@ -11,9 +11,12 @@ from desktop_calendar.core.formatting import month_title
 from desktop_calendar.ui import theme
 
 _WEEK_HEAD = ("日", "月", "火", "水", "木", "金", "土")
+# 以下は 100%（96 dpi）のときの画素数。表示倍率を掛けて使う
 _HEAD_H = 20          # 曜日行の高さ(px)
 _DOT_D = 5            # 予定の点の直径
 _TODAY_MAX = 24       # 今日の丸の直径上限
+_NUM_UP = 3           # 日付の数字をセルの中心から上げる量
+_DOT_GAP = 14         # 数字の中心から予定の点の中心まで
 
 
 class CalendarView(tk.Frame):
@@ -24,6 +27,13 @@ class CalendarView(tk.Frame):
         self._on_select = on_select
         self._on_activate = on_activate
         self._fonts = theme.fonts(self)
+        s = theme.ui_scale(self)
+        self._head_h = theme.scaled(_HEAD_H, s)
+        self._dot_d = _DOT_D * s
+        self._today_max = _TODAY_MAX * s
+        self._num_up = _NUM_UP * s
+        self._dot_gap = _DOT_GAP * s
+        self._edge = s  # 点とセル下端の間
         self._state: dict | None = None
         self._cells: list[list] = []
         # 1回目のクリックで押した日付。選択で月が変わると格子が描き直されるため、
@@ -71,8 +81,9 @@ class CalendarView(tk.Frame):
         w = max(self.canvas.winfo_width(), 1)
         h = max(self.canvas.winfo_height(), 1)
         cw = w / 7
-        ch = (h - _HEAD_H) / 6
-        return c * cw, _HEAD_H + r * ch, (c + 1) * cw, _HEAD_H + (r + 1) * ch
+        hh = self._head_h
+        ch = (h - hh) / 6
+        return c * cw, hh + r * ch, (c + 1) * cw, hh + (r + 1) * ch
 
     def _date_at(self, x: int, y: int) -> date | None:
         for r, row in enumerate(self._cells):
@@ -102,11 +113,12 @@ class CalendarView(tk.Frame):
         w = max(cv.winfo_width(), 1)
         for c, name in enumerate(_WEEK_HEAD):
             color = theme.SUN if c == 0 else theme.SAT if c == 6 else theme.INK
-            cv.create_text((c + 0.5) * w / 7, _HEAD_H / 2, text=name,
+            cv.create_text((c + 0.5) * w / 7, self._head_h / 2, text=name,
                            fill=color, font=self._fonts["small"], tags=("weekday_head",))
         if self._state is None:
             return
         st = self._state
+        dot_d, today_max = self._dot_d, self._today_max
         for r, row in enumerate(self._cells):
             for c, cell in enumerate(row):
                 d = cell.date
@@ -117,10 +129,10 @@ class CalendarView(tk.Frame):
                     cv.create_rectangle(x0, y0, x1, y1, fill=theme.SELECTED_BG,
                                         outline="", tags=("cell", tag, "selected"))
                 is_today = d == st["today"] and cell.in_month
-                num_y = cy - 3  # 予定の有無に関わらず固定（点の領域を常に確保）
+                num_y = cy - self._num_up  # 予定の有無に関わらず固定（点の領域を常に確保）
                 if is_today:
-                    dia = min(x1 - x0, y1 - y0, _TODAY_MAX / 0.8) * 0.8
-                    dia = min(dia, _TODAY_MAX)
+                    dia = min(x1 - x0, y1 - y0, today_max / 0.8) * 0.8
+                    dia = min(dia, today_max)
                     cv.create_oval(cx - dia / 2, num_y - dia / 2, cx + dia / 2, num_y + dia / 2,
                                    fill=theme.TODAY_FILL, outline="", tags=("cell", tag, "today"))
                     fg, font = theme.TODAY_INK, self._fonts["day_bold"]
@@ -129,7 +141,7 @@ class CalendarView(tk.Frame):
                     fg, font = theme.day_fg(tone, cell.in_month), self._fonts["day"]
                 cv.create_text(cx, num_y, text=str(d.day), fill=fg, font=font, tags=("cell", tag))
                 if d in st["marked"]:
-                    dy = min(num_y + 14, y1 - _DOT_D / 2 - 1)
-                    cv.create_oval(cx - _DOT_D / 2, dy - _DOT_D / 2, cx + _DOT_D / 2, dy + _DOT_D / 2,
+                    dy = min(num_y + self._dot_gap, y1 - dot_d / 2 - self._edge)
+                    cv.create_oval(cx - dot_d / 2, dy - dot_d / 2, cx + dot_d / 2, dy + dot_d / 2,
                                    fill=theme.DOT, outline="", tags=("cell", tag, "dot"))
-        cv.create_line(0, _HEAD_H, w, _HEAD_H, fill=theme.RULE, tags=("rule",))
+        cv.create_line(0, self._head_h, w, self._head_h, fill=theme.RULE, tags=("rule",))

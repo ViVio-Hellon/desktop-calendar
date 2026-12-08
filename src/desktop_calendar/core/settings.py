@@ -8,6 +8,9 @@ import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+# 100%（96 dpi）のときの画素数。画面側で表示倍率に合わせて使う
+DEFAULT_WIDTH = 260
+DEFAULT_HEIGHT = 430
 MIN_WIDTH = 220
 MIN_HEIGHT = 360
 
@@ -18,8 +21,8 @@ _log = logging.getLogger(__name__)
 class Settings:
     x: int | None = None
     y: int | None = None
-    width: int = 260
-    height: int = 430
+    width: int | None = None   # None: まだ保存していない（既定の大きさを使う）
+    height: int | None = None
     topmost: bool = False
     visible: bool = True
 

@@ -10,6 +10,11 @@ from desktop_calendar.core.formatting import panel_heading, time_label
 from desktop_calendar.ui import theme
 
 EMPTY_TEXT = "（予定はありません）"
+# 100%（96 dpi）のときの画素数。表示倍率を掛けて使う
+ROW_HEIGHT = 22
+ROW_PAD = 3       # 文字の行の高さに足す余白（行の高さの下限の計算用）
+TIME_COL = 48
+TITLE_COL = 120
 
 
 class DayPanel(tk.Frame):
@@ -19,6 +24,10 @@ class DayPanel(tk.Frame):
         self._on_edit = on_edit
         self._on_delete = on_delete
         fonts = theme.fonts(self)
+        s = theme.ui_scale(self)
+        # 文字が切れない高さ（フォントの行の高さ＋余白）と、100% の 22 を倍率に合わせた高さの大きい方
+        rowheight = max(theme.scaled(ROW_HEIGHT, s),
+                        fonts["day"].metrics("linespace") + theme.scaled(ROW_PAD, s))
 
         head = tk.Frame(self, bg=theme.BG)
         head.pack(fill="x", padx=6, pady=(4, 2))
@@ -30,8 +39,9 @@ class DayPanel(tk.Frame):
         self.body = tk.Frame(self, bg=theme.BG)
         self.body.pack(fill="both", expand=True, padx=6, pady=(0, 4))
         style = ttk.Style(self)
-        style.configure("Day.Treeview", font=fonts["day"], rowheight=22, background=theme.BG,
-                        fieldbackground=theme.BG, foreground=theme.INK, borderwidth=0)
+        style.configure("Day.Treeview", font=fonts["day"], rowheight=rowheight,
+                        background=theme.BG, fieldbackground=theme.BG, foreground=theme.INK,
+                        borderwidth=0)
         style.map("Day.Treeview", background=[("selected", theme.SELECTED_ROW_BG)],
                   foreground=[("selected", theme.INK)])
         self.list_frame = tk.Frame(self.body, bg=theme.BG)
@@ -39,8 +49,8 @@ class DayPanel(tk.Frame):
                                  selectmode="browse", height=3, style="Day.Treeview")
         self.scroll = ttk.Scrollbar(self.list_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=self.scroll.set)
-        self.tree.column("time", width=48, stretch=False, anchor="w")
-        self.tree.column("title", width=120, stretch=True, anchor="w")
+        self.tree.column("time", width=theme.scaled(TIME_COL, s), stretch=False, anchor="w")
+        self.tree.column("title", width=theme.scaled(TITLE_COL, s), stretch=True, anchor="w")
         self.empty_label = tk.Label(self.body, text=EMPTY_TEXT, bg=theme.BG, fg=theme.OTHER_INK,
                                     font=fonts["day"], anchor="w")
 
