@@ -1,5 +1,7 @@
 # Googleカレンダー手動同期 設計書
 
+> **取りやめ（2026-12-09）:** ユーザーの指示で iCal 非公開URLの読み取り専用方式に変更。後継は `docs/superpowers/specs/2026-12-09-ical-import-design.md` と `docs/superpowers/plans/2026-12-09-ical-import.md`。
+
 - 日付: 2026-12-08
 - 位置づけ: 本体の設計書（`2026-12-07-desktop-calendar-design.md`）への追加機能。要件の正本は `requirements.md` §12
 - 着手時期: ローカルカレンダーの完成後（工程9 EXE化・配布の後）

@@ -1,5 +1,7 @@
 # Google カレンダー読み込み（G1・G2）Implementation Plan
 
+> **取りやめ（2026-12-09）:** ユーザーの指示で iCal 非公開URLの読み取り専用方式に変更。後継は `docs/superpowers/specs/2026-12-09-ical-import-design.md` と `docs/superpowers/plans/2026-12-09-ical-import.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 「Googleカレンダーと同期」を押すと、Google の予定（終日・複数日・繰り返しを含む）を読み込んで、本ツールに「見るだけの予定」として表示する（設計書 §12 の G1・G2）。本ツール → Google の送信（G3）はこの計画に含めない。
