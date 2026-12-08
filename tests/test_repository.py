@@ -18,7 +18,9 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 
 class RepoTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        # Windows では別プロセスが書いた直後のファイルをウイルス対策が開いていることがあり、
+        # 一時フォルダの削除だけが失敗する。予定の検証には関係しないので削除失敗は無視する
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(self.tmp.cleanup)
         self.db = Path(self.tmp.name) / "calendar.db"
         self.conn = connect(self.db)

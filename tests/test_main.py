@@ -84,7 +84,8 @@ class TestSetupLogging(unittest.TestCase):
         handlers = self._file_handlers(logger)
         self.assertEqual(len(handlers), 1)
         h = handlers[0]
-        self.assertEqual(Path(h.baseFilename), (self.base / "app.log").resolve())
+        # Windows の一時フォルダは短い名前（RUNNER~1 など）のことがあるので、同じファイルかで比べる
+        self.assertTrue(os.path.samefile(h.baseFilename, self.base / "app.log"))
         self.assertEqual(h.maxBytes, 1_000_000)
         self.assertEqual(h.backupCount, 3)
         self.assertEqual(h.encoding, "utf-8")
@@ -103,8 +104,8 @@ class TestSetupLogging(unittest.TestCase):
         logger = logsetup.setup_logging(self.base / "two")
         handlers = self._file_handlers(logger)
         self.assertEqual(len(handlers), 1)
-        self.assertEqual(Path(handlers[0].baseFilename),
-                         (self.base / "two" / "app.log").resolve())
+        self.assertTrue(os.path.samefile(handlers[0].baseFilename,
+                                         self.base / "two" / "app.log"))
 
 
 class MainTestBase(unittest.TestCase):
