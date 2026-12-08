@@ -6,15 +6,19 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       PYTHONPATH: src
     steps:
@@ -24,18 +28,20 @@ jobs:
           python-version: "3.12"
 
       - name: Check tag matches version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           python packaging/check_version.py "${{ github.ref_name }}"
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Read version
+        id: version
         shell: pwsh
         run: |
           $v = (python packaging/check_version.py --print).Trim()
           if ($LASTEXITCODE -ne 0 -or -not $v) { exit 1 }
           "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "version: $v"
 
       - name: Run unit tests
@@ -79,16 +85,37 @@ jobs:
           path: out/DesktopCalendar-${{ env.VERSION }}.zip
           if-no-files-found: error
 
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopCalendar-${{ needs.build.outputs.version }}
+          path: out
+
       - name: Create GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          gh release view $env:TAG *> $null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $env:TAG already exists; refusing to replace it."
+          $ErrorActionPreference = 'Continue'
+          $viewOutput = (gh release view $env:TAG 2>&1 | Out-String)
+          $viewCode = $LASTEXITCODE
+          if ($viewCode -eq 0) {
+            Write-Host "Release $env:TAG already exists; bump the version instead of replacing it."
+            exit 1
+          }
+          if ($viewOutput -notmatch 'release not found') {
+            Write-Host "gh release view failed (exit code $viewCode):"
+            Write-Host $viewOutput
             exit 1
           }
           gh release create $env:TAG "out/DesktopCalendar-$($env:VERSION).zip" --title "DesktopCalendar $($env:VERSION)" --notes "DesktopCalendar $($env:VERSION) for Windows. Unzip and run DesktopCalendar/DesktopCalendar.exe. See README.txt in the zip."

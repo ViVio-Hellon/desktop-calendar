@@ -163,6 +163,30 @@ class SmokeScriptTest(unittest.TestCase):
                        "Stop-Process", "exit 1"):
             self.assertIn(needle, text)
         self.assertTrue(re.search(r"(?im)^\s*param\s*\(", text))
+        # Actions のログで日本語が化けないよう出力を UTF-8 にする
+        self.assertIn("[Console]::OutputEncoding", text)
+        self.assertIn("$OutputEncoding", text)
+
+
+class ReleaseWorkflowTest(unittest.TestCase):
+    """PyYAML なしの文字列チェック（実行は GitHub Actions で行う）。"""
+
+    def setUp(self) -> None:
+        self.text = (REPO / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.publish_at = self.text.index("\n  publish:\n")
+
+    def test_contents_write_only_in_publish_job(self) -> None:
+        self.assertRegex(self.text.split("\njobs:")[0], r"(?m)^permissions:\n  contents: read$")
+        self.assertEqual(self.text.count("contents: write"), 1)
+        self.assertGreater(self.text.index("contents: write"), self.publish_at)
+
+    def test_release_steps_only_for_tag_push(self) -> None:
+        cond = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+        self.assertEqual(self.text.count(cond), 2)  # 版数チェックの step と publish ジョブ
+        publish = self.text[self.publish_at:]
+        self.assertIn(cond, publish.split("steps:")[0])
+        self.assertIn("gh release create", publish)
+        self.assertNotIn("gh release", self.text[:self.publish_at])
 
 
 if __name__ == "__main__":

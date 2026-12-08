@@ -22,6 +22,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Actions のログで日本語のパスやログ行が文字化けしないよう UTF-8（BOM なし）で出力する
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+
 $base = $env:RUNNER_TEMP
 if (-not $base) { $base = $env:TEMP }
 if (-not $base) { $base = [System.IO.Path]::GetTempPath() }
