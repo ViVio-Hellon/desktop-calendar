@@ -12,7 +12,7 @@ from desktop_calendar.app import AppServices, CalendarApp
 from desktop_calendar.core import database
 from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups
 from desktop_calendar.core.geometry import Rect
-from desktop_calendar.core.repository import EventRepository
+from desktop_calendar.core.repository import EventRepository, ImportedEvent
 from desktop_calendar.core.settings import Settings, load_settings
 from desktop_calendar.ui import theme
 from desktop_calendar.ui.event_dialog import DialogResult
@@ -68,6 +68,7 @@ class AppTestBase(unittest.TestCase):
         self.chosen = None
         self.choose_calls = []
         self.choose_states = []
+        self.details = []
         self.app = None
 
     def tearDown(self):
@@ -105,7 +106,7 @@ class AppTestBase(unittest.TestCase):
         self.app = CalendarApp(self.root, self.conn, settings or Settings(), services,
                                today=lambda: self.today, ask_event=self._ask,
                                confirm=self._confirm, notify=self.notes.append,
-                               choose_backup=self._choose)
+                               choose_backup=self._choose, show_detail=lambda m, ev: self.details.append(ev))
         self.root.update()
         return self.app
 
@@ -199,6 +200,42 @@ class StartupAndNavigationTests(AppTestBase):
         with mock.patch.object(self.root, "after", wraps=self.root.after) as after:
             app.check_date_rollover()
         self.assertEqual(after.call_args[0][0], 60000)
+
+
+class GoogleEventTests(AppTestBase):
+    def _add_google(self, start, end=None, end_time=None):
+        self.repo.apply_import([ImportedEvent("k1", "h", "年末会議", D(2026, 12, 30), start,
+                                              end, end_time, "メモ")], [], [])
+
+    def _rows(self):
+        tree = self.app.panel.tree
+        return [tuple(tree.item(i)["values"]) for i in tree.get_children()]
+
+    def test_period_rows_per_day(self):
+        self.repo.add("ローカル", D(2026, 12, 31))
+        self._add_google("09:00", D(2027, 1, 2), "17:00")
+        self.today = D(2026, 12, 31)
+        self.make_app()
+        self.assertEqual(self._rows(), [("終日", "ローカル"), ("〜", "G  年末会議")])
+        self.app.select(D(2026, 12, 30))
+        self.assertEqual(self._rows(), [("09:00", "G  年末会議")])
+
+    def test_all_day_label_for_untimed_local(self):
+        self.repo.add("a", D(2026, 12, 7))
+        self.make_app()
+        self.assertEqual(self._rows(), [("終日", "a")])
+
+    def test_edit_and_delete_on_google_row_open_detail_only(self):
+        self._add_google(None)
+        self.today = D(2026, 12, 30)
+        app = self.make_app()
+        gid = app.panel.row_ids()[0]
+        app.edit_event(gid)
+        app.delete_event(gid)
+        app.show_event_detail(gid)
+        self.assertEqual([e.title for e in self.details], ["年末会議"] * 2)
+        self.assertEqual((self.asked, self.confirms), ([], []))
+        self.assertEqual(len(self.repo.list_by_date(D(2026, 12, 30))), 1)
 
 
 class EventFlowTests(AppTestBase):
@@ -335,7 +372,7 @@ class WindowTests(AppTestBase):
         self.app = CalendarApp(self.root, self.conn, Settings(), services,
                                today=lambda: self.today, ask_event=self._ask,
                                confirm=self._confirm, notify=self.notes.append,
-                               choose_backup=self._choose)
+                               choose_backup=self._choose, show_detail=lambda m, ev: self.details.append(ev))
         self.root.update()
         self.assertEqual(fronted, ["normal"])
 

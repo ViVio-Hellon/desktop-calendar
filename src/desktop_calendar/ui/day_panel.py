@@ -6,7 +6,7 @@ from datetime import date
 from tkinter import ttk
 from typing import Callable
 
-from desktop_calendar.core.formatting import panel_heading, time_label
+from desktop_calendar.core.formatting import panel_heading
 from desktop_calendar.ui import theme
 
 EMPTY_TEXT = "（予定はありません）"
@@ -15,14 +15,18 @@ ROW_HEIGHT = 22
 ROW_PAD = 3       # 文字の行の高さに足す余白（行の高さの下限の計算用）
 TIME_COL = 48
 TITLE_COL = 120
+GOOGLE_MARK = "G"  # Google の予定の印（ttk の行は文字ごとに色を変えられない）
 
 
 class DayPanel(tk.Frame):
     def __init__(self, master, *, on_add: Callable[[], None],
-                 on_edit: Callable[[int], None], on_delete: Callable[[int], None]):
+                 on_edit: Callable[[int], None], on_delete: Callable[[int], None],
+                 on_detail: Callable[[int], None]):
         super().__init__(master, bg=theme.BG)
         self._on_edit = on_edit
         self._on_delete = on_delete
+        self._on_detail = on_detail
+        self._google_ids: set[int] = set()
         fonts = theme.fonts(self)
         s = theme.ui_scale(self)
         # 文字が切れない高さ（フォントの行の高さ＋余白）と、100% の 22 を倍率に合わせた高さの大きい方
@@ -59,10 +63,8 @@ class DayPanel(tk.Frame):
         self.tree.bind("<Delete>", lambda e: self._delete())
         self.tree.bind("<Button-3>", self._popup)
         self.menu = tk.Menu(self, tearoff=0)
-        self.menu.add_command(label="編集", command=self._edit)
-        self.menu.add_command(label="削除", command=self._delete)
 
-    def show(self, d: date, holiday: str, rows: list[tuple[int, str | None, str]]) -> None:
+    def show(self, d: date, holiday: str, rows: list[tuple[int, str, str, bool]]) -> None:
         self.heading.configure(text=panel_heading(d, holiday))
         self.tree.delete(*self.tree.get_children())
         if not rows:
@@ -73,8 +75,10 @@ class DayPanel(tk.Frame):
         self.list_frame.pack(fill="both", expand=True)
         self.scroll.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        for rid, start, title in rows:
-            self.tree.insert("", "end", iid=str(rid), values=(time_label(start), title))
+        self._google_ids = {rid for rid, _, _, google in rows if google}
+        for rid, time_text, title, google in rows:
+            shown = f"{GOOGLE_MARK}  {title}" if google else title
+            self.tree.insert("", "end", iid=str(rid), values=(time_text, shown))
 
     def heading_text(self) -> str:
         return self.heading.cget("text")
@@ -88,17 +92,30 @@ class DayPanel(tk.Frame):
 
     def _edit(self) -> None:
         rid = self.selected_id()
-        if rid is not None:
+        if rid is None:
+            return
+        if rid in self._google_ids:
+            self._on_detail(rid)
+        else:
             self._on_edit(rid)
 
     def _delete(self) -> None:
         rid = self.selected_id()
-        if rid is not None:
+        if rid is not None and rid not in self._google_ids:
             self._on_delete(rid)
 
     def _popup(self, e) -> None:
         row = self.tree.identify_row(e.y)
-        if not row:
-            return
+        if row:
+            self._popup_for(row, e.x_root, e.y_root)
+
+    def _popup_for(self, row: str, x: int, y: int, *, popup: bool = True) -> None:
         self.tree.selection_set(row)
-        self.menu.tk_popup(e.x_root, e.y_root)
+        self.menu.delete(0, "end")
+        if int(row) in self._google_ids:
+            self.menu.add_command(label="詳細", command=self._edit)
+        else:
+            self.menu.add_command(label="編集", command=self._edit)
+            self.menu.add_command(label="削除", command=self._delete)
+        if popup:
+            self.menu.tk_popup(x, y)

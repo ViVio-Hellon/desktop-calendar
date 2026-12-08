@@ -1,6 +1,8 @@
 import unittest
 from datetime import date
 
+from desktop_calendar.core.repository import Event
+
 from desktop_calendar.core.formatting import month_title, panel_heading, time_label
 
 
@@ -15,5 +17,11 @@ class FormattingTest(unittest.TestCase):
         self.assertEqual(month_title(2026, 12), "2026年12月")
 
     def test_time_label(self):
-        self.assertEqual(time_label(None), "—")
-        self.assertEqual(time_label("09:00"), "09:00")
+        def ev(start, end_date=None):
+            return Event(1, "x", date(2026, 12, 30), start, "", "", "", "google", end_date, None)
+        self.assertEqual(time_label(ev(None), date(2026, 12, 30)), "終日")
+        self.assertEqual(time_label(ev("09:00"), date(2026, 12, 30)), "09:00")
+        multi = date(2027, 1, 2)
+        self.assertEqual(time_label(ev("09:00", multi), date(2026, 12, 30)), "09:00")
+        self.assertEqual(time_label(ev("09:00", multi), date(2026, 12, 31)), "〜")
+        self.assertEqual(time_label(ev(None, multi), date(2026, 12, 31)), "終日")

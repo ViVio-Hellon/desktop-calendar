@@ -14,13 +14,15 @@ from desktop_calendar.core import database
 from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups, restore_backup
 from desktop_calendar.core.calendar_grid import clamp, grid_range, month_holidays, move_selection
 from desktop_calendar.core.geometry import Rect, place_window
-from desktop_calendar.core.repository import EventRepository
+from desktop_calendar.core.formatting import time_label
+from desktop_calendar.core.repository import EventRepository, ReadOnlyEvent
 from desktop_calendar.core.settings import (
     DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH, Settings, save_settings)
 from desktop_calendar.ui import theme
 from desktop_calendar.ui.backup_picker import ask_backup
 from desktop_calendar.ui.calendar_view import CalendarView
 from desktop_calendar.ui.day_panel import DayPanel
+from desktop_calendar.ui.event_detail import show_detail as _show_detail
 from desktop_calendar.ui.event_dialog import ask_event as _ask_event
 from desktop_calendar.win.paths import AppPaths
 
@@ -52,7 +54,7 @@ class AppServices:
 class CalendarApp:
     def __init__(self, root: tk.Tk, conn: sqlite3.Connection, settings: Settings,
                  services: AppServices, *, today: Callable[[], date] = date.today,
-                 ask_event=_ask_event,
+                 ask_event=_ask_event, show_detail=_show_detail,
                  confirm: Callable[[str], bool] | None = None,
                  notify: Callable[[str], None] | None = None,
                  choose_backup: Callable[[list[BackupInfo]], BackupInfo | None] | None = None):
@@ -65,6 +67,7 @@ class CalendarApp:
         # モーダル（入れ子の wait_window）中は _busy > 0。トレイ命令の受付を制限する
         self._busy = 0
         self._ask_event = self._modal(ask_event)
+        self._show_detail = self._modal(show_detail)
         self._confirm = self._modal(confirm or (
             lambda msg: messagebox.askyesno(APP_TITLE, msg, parent=root)))
         self._notify = self._modal(notify or (
@@ -86,7 +89,7 @@ class CalendarApp:
         self.view = CalendarView(root, on_shift=self.shift_month, on_today=self.go_today,
                                  on_select=self.select, on_activate=self.add_event)
         self.panel = DayPanel(root, on_add=self.add_event, on_edit=self.edit_event,
-                              on_delete=self.delete_event)
+                              on_delete=self.delete_event, on_detail=self.show_event_detail)
         root.grid_columnconfigure(0, weight=1)
         root.grid_rowconfigure(0, weight=6, minsize=px(200))
         root.grid_rowconfigure(1, weight=4, minsize=px(110))  # 予定3行＋見出し
@@ -117,7 +120,8 @@ class CalendarApp:
         holidays = month_holidays(self.year, self.month)
         self.view.show(self.year, self.month, selected=self.selected, today=self.today_date,
                        marked=self.repo.dates_with_events(start, end), holidays=holidays)
-        rows = [(e.id, e.start_time, e.title) for e in self.repo.list_by_date(self.selected)]
+        rows = [(e.id, time_label(e, self.selected), e.title, e.is_google)
+                for e in self.repo.list_by_date(self.selected)]
         self.panel.show(self.selected, holidays.get(self.selected, ""), rows)
 
     def select(self, d: date) -> None:
@@ -158,6 +162,9 @@ class CalendarApp:
         if event is None:
             self.refresh()
             return
+        if event.is_google:
+            self.show_event_detail(event_id)
+            return
         self.show_window()
         result = self._ask_event(self.root, title=event.title, event_date=event.event_date,
                                  start_time=event.start_time, memo=event.memo, editing=True)
@@ -169,16 +176,29 @@ class CalendarApp:
         try:
             self.repo.update(event_id, result.title, result.event_date,
                              result.start_time, result.memo)
+        except ReadOnlyEvent:
+            self.show_event_detail(event_id)
+            return
         except KeyError:
             self._notify("この予定は削除されています。")
             self.refresh()
             return
         self.select(result.event_date)
 
+    def show_event_detail(self, event_id: int) -> None:
+        event = self.repo.get(event_id)
+        if event is None:
+            self.refresh()
+            return
+        self.show_window()
+        self._show_detail(self.root, event)
+
     def delete_event(self, event_id: int) -> None:
         event = self.repo.get(event_id)
         if event is None:
             self.refresh()
+            return
+        if event.is_google:  # 見るだけ。削除は Google カレンダー側で
             return
         if self._confirm(f"「{event.title}」を削除しますか？"):
             self.repo.delete(event_id)

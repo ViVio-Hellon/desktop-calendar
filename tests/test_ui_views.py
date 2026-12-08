@@ -99,14 +99,15 @@ class DayPanelTests(unittest.TestCase):
         self.root = make_root()
         self.edited, self.deleted, self.added = [], [], []
         self.p = DayPanel(self.root, on_add=lambda: self.added.append(1),
-                          on_edit=self.edited.append, on_delete=self.deleted.append)
+                          on_edit=self.edited.append, on_delete=self.deleted.append,
+                          on_detail=lambda i: None)
         self.p.pack(fill="both", expand=True)
 
     def tearDown(self):
         self.root.destroy()
 
     def test_panel_heading_and_rows(self):
-        self.p.show(date(2027, 1, 1), "元日", [(5, None, "初詣"), (3, "09:00", "年始挨拶")])
+        self.p.show(date(2027, 1, 1), "元日", [(5, "終日", "初詣", False), (3, "09:00", "年始挨拶", False)])
         self.assertEqual(self.p.heading_text(), "1月1日（金）元日")
         self.assertEqual(self.p.row_ids(), [5, 3])
 
@@ -118,7 +119,7 @@ class DayPanelTests(unittest.TestCase):
         self.assertTrue(self.p.empty_label.winfo_ismapped())
 
     def test_panel_keys(self):
-        self.p.show(date(2026, 12, 7), "", [(5, None, "a"), (3, "09:00", "b")])
+        self.p.show(date(2026, 12, 7), "", [(5, "終日", "a", False), (3, "09:00", "b", False)])
         self.root.update()
         self.p.tree.focus_force()
         self.root.update()
@@ -131,7 +132,7 @@ class DayPanelTests(unittest.TestCase):
         self.assertEqual(self.deleted, [3])
 
     def test_three_rows_in_small_panel_have_scrollbar(self):
-        self.p.show(date(2026, 12, 22), "", [(7, "13:00", "a"), (8, "15:00", "b"), (9, "16:30", "c")])
+        self.p.show(date(2026, 12, 22), "", [(7, "13:00", "a", False), (8, "15:00", "b", False), (9, "16:30", "c", False)])
         self.root.update()
         self.assertEqual(self.p.row_ids(), [7, 8, 9])
         self.assertTrue(self.p.scroll.winfo_ismapped())
@@ -153,7 +154,7 @@ class DayPanelScaleTests(unittest.TestCase):
     def _widths(self, scaling):
         self.root.tk.call("tk", "scaling", scaling)
         p = DayPanel(self.root, on_add=lambda: None, on_edit=lambda i: None,
-                     on_delete=lambda i: None)
+                     on_delete=lambda i: None, on_detail=lambda i: None)
         return p.tree.column("time", "width"), p.tree.column("title", "width")
 
     def test_column_widths_at_100_percent(self):

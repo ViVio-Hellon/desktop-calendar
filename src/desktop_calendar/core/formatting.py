@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from datetime import date
 
+from desktop_calendar.core.repository import Event
+
 WEEKDAYS_JA = ("月", "火", "水", "木", "金", "土", "日")
 
 
@@ -15,5 +17,10 @@ def panel_heading(d: date, holiday: str) -> str:
     return head + (holiday if holiday else "の予定")
 
 
-def time_label(start_time: str | None) -> str:
-    return start_time if start_time else "—"
+def time_label(ev: Event, d: date) -> str:
+    """予定一覧の時刻欄。時刻なしは「終日」、複数日の2日目以降で時刻ありは「〜」。"""
+    if not ev.start_time:
+        return "終日"
+    if d > ev.event_date:
+        return "〜"
+    return ev.start_time
