@@ -67,7 +67,7 @@ class MigrationTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         r = Path(tmp.name)
-        self.paths = AppPaths(root=r, db=r / "calendar.db", settings=r / "s.json",
+        self.paths = AppPaths(root=r, db=r / "calendar.db", settings=r / "s.json", google_ical=r / "g.bin",
                               backup_dir=r / "backup", log_dir=r / "logs")
 
     def _open(self):

@@ -42,6 +42,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
         paths = AppPaths(root=base, db=base / "calendar.db", settings=base / "settings.json",
+                         google_ical=base / "google_ical.bin",
                          backup_dir=base / "backup", log_dir=base / "logs")
         paths.backup_dir.mkdir()
         paths.log_dir.mkdir()

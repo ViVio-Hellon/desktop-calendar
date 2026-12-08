@@ -18,7 +18,11 @@ log = logging.getLogger(__name__)
 
 BACKUP_KEEP = 7
 
-_NAME_RE = re.compile(r"^calendar_(\d{8})_(\d{6})(?:_(\d+))?\.db$")
+FETCH_BACKUP_KEEP = 3
+
+
+def _name_re(prefix: str) -> re.Pattern:
+    return re.compile(rf"^{re.escape(prefix)}_(\d{{8}})_(\d{{6}})(?:_(\d+))?\.db$")
 
 
 @dataclass(frozen=True)
@@ -37,10 +41,11 @@ def _unique_path(directory: Path, prefix: str, now: datetime) -> Path:
     return candidate
 
 
-def create_backup(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> Path:
+def _snapshot(conn: sqlite3.Connection, backup_dir: Path, now: datetime,
+              prefix: str) -> Path:
     backup_dir.mkdir(parents=True, exist_ok=True)
-    target = _unique_path(backup_dir, "calendar", now)
-    part = target.with_name(target.name + ".part")  # calendar_*.db に一致しない
+    target = _unique_path(backup_dir, prefix, now)
+    part = target.with_name(target.name + ".part")  # <prefix>_*.db に一致しない
     dest = sqlite3.connect(part)
     try:
         conn.backup(dest)
@@ -50,17 +55,31 @@ def create_backup(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> 
         raise
     dest.close()
     os.replace(part, target)
+    return target
+
+
+def create_backup(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> Path:
+    target = _snapshot(conn, backup_dir, now, "calendar")
     rotate(backup_dir, protect=target)
     return target
 
 
-def list_backups(backup_dir: Path) -> list[BackupInfo]:
-    """calendar_*.db を新しい順に返す（名前から日時を読めないものは無視）。"""
+def create_fetch_backup(conn: sqlite3.Connection, backup_dir: Path,
+                        now: datetime) -> Path:
+    """iCal 反映前の退避。before_fetch_* だけを新しい3つ残す。"""
+    target = _snapshot(conn, backup_dir, now, "before_fetch")
+    rotate(backup_dir, FETCH_BACKUP_KEEP, protect=target, prefix="before_fetch")
+    return target
+
+
+def list_backups(backup_dir: Path, prefix: str = "calendar") -> list[BackupInfo]:
+    """<prefix>_*.db を新しい順に返す（名前から日時を読めないものは無視）。"""
     if not backup_dir.is_dir():
         return []
     found = []
-    for p in backup_dir.glob("calendar_*.db"):
-        m = _NAME_RE.match(p.name)
+    name_re = _name_re(prefix)
+    for p in backup_dir.glob(f"{prefix}_*.db"):
+        m = name_re.match(p.name)
         if not m:
             continue
         try:
@@ -73,9 +92,9 @@ def list_backups(backup_dir: Path) -> list[BackupInfo]:
 
 
 def rotate(backup_dir: Path, keep: int = BACKUP_KEEP,
-           protect: Path | None = None) -> list[Path]:
+           protect: Path | None = None, prefix: str = "calendar") -> list[Path]:
     removed = []
-    for info in list_backups(backup_dir)[keep:]:
+    for info in list_backups(backup_dir, prefix)[keep:]:
         if info.path == protect:
             continue
         try:

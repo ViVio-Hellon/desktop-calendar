@@ -188,3 +188,32 @@ class BackupTest(unittest.TestCase):
         old = self.t0 - timedelta(days=30)  # 最古の日時で作成
         p = create_backup(self.conn, self.bdir, old)
         self.assertTrue(p.exists())
+
+
+class FetchBackupTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bdir = Path(tmp.name) / "backup"
+        self.conn = connect(Path(tmp.name) / "calendar.db")
+        self.addCleanup(self.conn.close)
+        self.t0 = datetime(2026, 12, 1, 9, 0, 0)
+
+    def test_keeps_newest_three_and_leaves_daily_alone(self):
+        for i in range(5):
+            create_backup(self.conn, self.bdir, self.t0 + timedelta(days=i))
+        for i in range(5):
+            p = backup_mod.create_fetch_backup(self.conn, self.bdir, self.t0 + timedelta(minutes=i))
+        names = sorted(x.name for x in self.bdir.glob("before_fetch_*.db"))
+        self.assertEqual(names, ["before_fetch_20261201_090200.db",
+                                 "before_fetch_20261201_090300.db",
+                                 "before_fetch_20261201_090400.db"])
+        self.assertTrue(p.exists())
+        self.assertEqual(len(list_backups(self.bdir)), 5)
+
+    def test_daily_rotation_leaves_fetch_alone(self):
+        backup_mod.create_fetch_backup(self.conn, self.bdir, self.t0)
+        for i in range(9):
+            create_backup(self.conn, self.bdir, self.t0 + timedelta(days=i))
+        self.assertEqual(len(list(self.bdir.glob("before_fetch_*.db"))), 1)
+        self.assertEqual(len(list_backups(self.bdir)), BACKUP_KEEP)

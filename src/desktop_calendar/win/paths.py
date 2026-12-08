@@ -12,6 +12,7 @@ class AppPaths:
     root: Path
     db: Path
     settings: Path
+    google_ical: Path
     backup_dir: Path
     log_dir: Path
 
@@ -30,6 +31,7 @@ def app_paths(create: bool = True) -> AppPaths:
     root = _data_root()
     paths = AppPaths(root=root, db=root / "calendar.db",
                      settings=root / "settings.json",
+                     google_ical=root / "google_ical.bin",
                      backup_dir=root / "backup", log_dir=root / "logs")
     if create:
         for d in (paths.root, paths.backup_dir, paths.log_dir):

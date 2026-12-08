@@ -15,6 +15,7 @@ class PathsTest(unittest.TestCase):
             self.assertEqual(p.root, Path(tmp))
             self.assertEqual(p.db, Path(tmp) / "calendar.db")
             self.assertEqual(p.settings, Path(tmp) / "settings.json")
+            self.assertEqual(p.google_ical, Path(tmp) / "google_ical.bin")
             self.assertTrue((Path(tmp) / "backup").is_dir())
             self.assertTrue((Path(tmp) / "logs").is_dir())
             self.assertEqual(p.backup_dir, Path(tmp) / "backup")
