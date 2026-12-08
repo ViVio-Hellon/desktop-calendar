@@ -174,11 +174,6 @@ class QuarantineUniqueTest(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b"one")
             self.assertEqual(b.read_bytes(), b"two")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _imp(key, title="予定", d=date(2026, 12, 7), st=None, ed=None, et=None, h="h1", memo=""):
     return ImportedEvent(key, h, title, d, st, ed, et, memo)
 
@@ -279,3 +274,7 @@ class GoogleRepoTest(unittest.TestCase):
         self.repo.set_state("k", "v1")
         self.repo.set_state("k", "v2")
         self.assertEqual(self.repo.get_state("k"), "v2")
+
+
+if __name__ == "__main__":
+    unittest.main()

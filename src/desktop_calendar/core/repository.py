@@ -70,25 +70,27 @@ class EventRepository:
         return cur.lastrowid
 
     def update(self, event_id, title, event_date, start_time, memo) -> None:
-        self._require_local(event_id)
         t, d, st, m = validate_event(title, event_date, start_time, memo)
         with self._conn:
             cur = self._conn.execute(
                 "UPDATE events SET title=?, event_date=?, start_time=?, memo=?, updated_at=?"
-                " WHERE id=?", (t, d.isoformat(), st, m, _now(), event_id))
+                " WHERE id=? AND origin='local'", (t, d.isoformat(), st, m, _now(), event_id))
         if cur.rowcount == 0:
+            self._raise_if_google(event_id)
             raise KeyError(event_id)
 
-    def _require_local(self, event_id) -> None:
+    def _raise_if_google(self, event_id) -> None:
         row = self._conn.execute(
             "SELECT origin FROM events WHERE id=?", (event_id,)).fetchone()
         if row and row[0] == "google":
             raise ReadOnlyEvent(event_id)
 
     def delete(self, event_id) -> None:
-        self._require_local(event_id)
         with self._conn:
-            self._conn.execute("DELETE FROM events WHERE id=?", (event_id,))
+            cur = self._conn.execute(
+                "DELETE FROM events WHERE id=? AND origin='local'", (event_id,))
+        if cur.rowcount == 0:
+            self._raise_if_google(event_id)
 
     def get(self, event_id) -> Event | None:
         row = self._conn.execute(
