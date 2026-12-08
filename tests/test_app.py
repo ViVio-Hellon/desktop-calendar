@@ -801,9 +801,6 @@ class RestoreTests(AppTestBase):
         self.assertEqual(list_backups(self.paths.backup_dir)[0].created, datetime(2026, 12, 3))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class IcalFetchTests(AppTestBase):
     def setUp(self):
@@ -907,6 +904,21 @@ class IcalFetchTests(AppTestBase):
         self.assertTrue(app._closed)
         self.assertEqual(self.repo.google_index(), {})  # 反映前に終了: ローカルは無変更
 
+    def test_close_button_while_fetching_tells_and_waits(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_gate = threading.Event()
+        app = self.make_app()
+        app.start_fetch()
+        app.on_close()
+        self.assertEqual(self.notes, ["取得中です。終わったら終了します。"])
+        self.assertFalse(app._closed)
+        self.fetch_gate.set()
+        end = time.monotonic() + 5
+        while not app._closed and time.monotonic() < end:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertTrue(app._closed)
+
     def test_not_configured_opens_settings(self):
         app = self.make_app()
         self.url_edits.append(UrlEdit("save", URL, False))
@@ -921,7 +933,7 @@ class IcalFetchTests(AppTestBase):
         app = self.make_app()
         app.start_fetch()
         self.wait_fetch(app)
-        self.assertEqual(self.notes, ["URLを登録し直してください"])
+        self.assertEqual(self.notes, ["URLを登録し直してください\n予定は変更していません。"])
         self.assertEqual(self.url_asked, [True])
 
     def test_error_messages(self):
@@ -994,3 +1006,7 @@ class IcalFetchTests(AppTestBase):
         self.repo.set_state("last_fetch", "2026-12-06T08:05")
         app = self.make_app()
         self.assertEqual(app.last_fetch_label.cget("text"), "最終取得 12/06 08:05")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -68,8 +68,11 @@ class IcalService:
         now = self._now()
         create_fetch_backup(conn, self._paths.backup_dir, now)
         repo.apply_import(p.adds, p.updates, p.delete_ids)
-        repo.set_state("last_fetch", now.isoformat(timespec="minutes"))
-        repo.set_state("last_result", "ok")
+        try:  # 反映は済んでいる。記録に失敗しても結果は返す
+            repo.set_state("last_fetch", now.isoformat(timespec="minutes"))
+            repo.set_state("last_result", "ok")
+        except Exception as exc:
+            log.warning("could not record the fetch time: %s", type(exc).__name__)
         counts = (len(p.adds), len(p.updates), len(p.delete_ids))
         log.info("ical applied: %d added, %d updated, %d deleted", *counts)
         return counts

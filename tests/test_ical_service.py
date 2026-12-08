@@ -151,6 +151,16 @@ class ErrorTests(ServiceTestBase):
         self.assertEqual(self.repo.get_state("last_fetch"), last)
 
 
+class StateFailureTests(ServiceTestBase):
+    def test_set_state_failure_after_import_still_reports(self):
+        save_url(self.paths.google_ical, SECRET)
+        prepared = self.svc.prepare({})
+        with mock.patch.object(EventRepository, "set_state", side_effect=RuntimeError("x")), \
+                self.assertLogs(service_mod.log.name, "WARNING"):
+            self.assertEqual(self.svc.apply(self.repo, self.conn, prepared), (3, 0, 0))
+        self.assertEqual(len(self.repo.google_index()), 3)
+
+
 class LoggingTests(ServiceTestBase):
     def test_logs_have_no_url_or_titles(self):
         save_url(self.paths.google_ical, SECRET)

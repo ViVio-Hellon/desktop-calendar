@@ -313,8 +313,14 @@ class CalendarApp:
             self.show_window()
 
     def on_close(self) -> None:
-        """✕ は完全に終了する（トレイに残さない）。隠すのはトレイのアイコンから。"""
+        """✕ は完全に終了する（トレイに残さない）。隠すのはトレイのアイコンから。
+        取得中なら終わってから終了し、そのことを知らせる。"""
         self.quit()
+        if self._quit_after_fetch and not self._closed:
+            try:
+                self._notify("取得中です。終わったら終了します。")
+            except tk.TclError:  # 知らせている間に取得が終わり窓が閉じた
+                pass
 
     def set_topmost(self, on: bool) -> None:
         self.root.attributes("-topmost", on)
@@ -440,7 +446,7 @@ class CalendarApp:
             self.ical_settings()
             return
         if isinstance(exc, UrlUnavailable):
-            self._notify(REREGISTER)
+            self._notify(f"{REREGISTER}\n{UNCHANGED}")
             self.ical_settings()
             return
         log.warning("fetch failed: %s", exc if isinstance(exc, FetchError)
