@@ -9,13 +9,15 @@ import threading
 import tkinter as tk
 from dataclasses import dataclass
 from datetime import date, datetime
-from tkinter import messagebox
+from pathlib import Path
+from tkinter import filedialog, messagebox
 from typing import Callable, Protocol
 
 from desktop_calendar.core import database
 from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups, restore_backup
 from desktop_calendar.core.calendar_grid import clamp, grid_range, month_holidays, move_selection
 from desktop_calendar.core.recovery import migrated
+from desktop_calendar.core.relocate import RelocateFailed, has_calendar, rejection, relocate
 from desktop_calendar.core.geometry import Rect, place_window
 from desktop_calendar.core.formatting import time_label
 from desktop_calendar.core.repository import EventRepository, ReadOnlyEvent
@@ -32,6 +34,7 @@ from desktop_calendar.ui.day_panel import DayPanel
 from desktop_calendar.ui.event_detail import show_detail as _show_detail
 from desktop_calendar.ui.event_dialog import ask_event as _ask_event
 from desktop_calendar.ui import ical_dialogs
+from desktop_calendar.ui.location_dialog import ask_location
 from desktop_calendar.win.paths import AppPaths
 
 log = logging.getLogger(__name__)
@@ -49,6 +52,11 @@ UNCHANGED = "予定は変更していません。"
 REREGISTER = "URLを登録し直してください"
 CHANGE_URL_QUESTION = "URLを変更しますか？"
 URL_BUTTON_LABEL = "URLの設定…"
+MOVE_QUESTION = "予定を {} へ移します（元の場所のファイルは消さずに残します）。よろしいですか？"
+USE_EXISTING_QUESTION = ("このフォルダには予定のファイルがあります。"
+                         "そのファイルを使いますか？（今の予定はコピーしません）")
+MOVE_FAILED = "保存先を変更できませんでした。予定は元の場所のままです。"
+MOVED = "保存先を変更しました。\n{}"
 NOT_ICAL_MESSAGE = "予定の形式ではありませんでした。URLを確かめてください。"
 
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
@@ -113,7 +121,9 @@ class CalendarApp:
                  choose_backup: Callable[[list[BackupInfo]], BackupInfo | None] | None = None,
                  ical_service: IcalService | None = None, edit_url=None,
                  show_result: Callable[[str], None] | None = None,
-                 ask_change_url: Callable[[], bool] | None = None):
+                 ask_change_url: Callable[[], bool] | None = None,
+                 choose_location=None,
+                 ask_directory: Callable[[tk.Misc], str] | None = None):
         self.root = root
         self.conn = conn
         self.repo = EventRepository(conn)
@@ -135,6 +145,9 @@ class CalendarApp:
         self._edit_url = self._modal(edit_url or ical_dialogs.edit_url)
         self._show_result = self._modal(show_result or (
             lambda text: ical_dialogs.show_result(root, text)))
+        self._choose_location = self._modal(choose_location or ask_location)
+        self._ask_directory = self._modal(ask_directory or (
+            lambda master: filedialog.askdirectory(parent=master, mustexist=True)))
         self.ical = ical_service or IcalService(services.paths)
         self.fetching = False
         self._quit_after_fetch = False
@@ -404,11 +417,12 @@ class CalendarApp:
             self.set_topmost(not self.settings.topmost)
         elif cmd == "autostart":
             self._toggle_autostart()
-        elif cmd in ("backup", "restore", "ical_settings"):
+        elif cmd in ("backup", "restore", "ical_settings", "location_settings"):
             if self._blocked_by_fetch():
                 return
             {"backup": self._backup, "restore": self._restore,
-             "ical_settings": self.ical_settings}[cmd]()
+             "ical_settings": self.ical_settings,
+             "location_settings": self.location_settings}[cmd]()
         elif cmd == "quit":
             self.quit()
         else:
@@ -504,6 +518,42 @@ class CalendarApp:
             removed = self.repo.delete_all_google()
             log.info("deleted %d imported events", removed)
             self.refresh()
+
+    # --- 保存先 ---
+    def location_settings(self) -> None:
+        """保存先の表示と変更。元の場所のファイルは消さない。"""
+        self.show_window()
+        paths = self.services.paths
+        action = self._choose_location(self.root, paths.data, paths.is_default)
+        if action == "choose":
+            picked = self._ask_directory(self.root)
+            if not picked:
+                return
+            target = Path(picked)
+        elif action == "default":
+            target = paths.base
+        else:
+            return
+        reason = rejection(paths, target)
+        if reason is not None:
+            log.info("data folder rejected: %s", target)
+            self._notify(reason)
+            return
+        copy = not has_calendar(target)
+        question = MOVE_QUESTION.format(target) if copy else USE_EXISTING_QUESTION
+        if not self._confirm(question):
+            return
+        try:
+            new = relocate(self.conn, paths, target, copy=copy)
+        except RelocateFailed:
+            self._notify(MOVE_FAILED)
+            return
+        self.services.paths = new
+        self.ical.paths = new
+        self.conn.close()
+        if self._reconnect():
+            self.refresh()
+            self._notify(MOVED.format(new.data))
 
     def _autostart_enabled(self) -> bool:
         try:

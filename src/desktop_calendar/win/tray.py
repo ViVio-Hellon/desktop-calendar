@@ -64,6 +64,7 @@ _MENU: list[tuple[int, str, str] | None] = [
     (4, "バックアップを作成", "backup"),
     (5, "バックアップから復元…", "restore"),
     (7, "Googleカレンダーの設定…", "ical_settings"),
+    (8, "保存先の設定…", "location_settings"),
     None,
     (6, "終了", "quit"),
 ]

@@ -63,10 +63,7 @@ class AppTestBase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         base = Path(self._tmp.name)
-        self.paths = AppPaths(root=base, db=base / "calendar.db",
-                              settings=base / "settings.json",
-                              google_ical=base / "google_ical.bin",
-                              backup_dir=base / "backup", log_dir=base / "logs")
+        self.paths = AppPaths.for_dirs(base)
         self.paths.backup_dir.mkdir()
         self.paths.log_dir.mkdir()
         self.conn = database.connect(self.paths.db)
@@ -98,6 +95,9 @@ class AppTestBase(unittest.TestCase):
         self.results = []
         self.change_asks = 0
         self.change_answer = False
+        self.location_actions = []  # 保存先の画面で押すボタン（"choose" / "default" / None）
+        self.location_asked = []    # (現在の保存先, 既定か)
+        self.dirs = []              # askdirectory の戻り値
 
     def tearDown(self):
         if self.fetch_gate is not None:
@@ -143,6 +143,13 @@ class AppTestBase(unittest.TestCase):
         self.url_asked.append(registered_host)
         return self.url_edits.pop(0) if self.url_edits else None
 
+    def _choose_location(self, master, current, is_default):
+        self.location_asked.append((current, is_default))
+        return self.location_actions.pop(0) if self.location_actions else None
+
+    def _ask_directory(self, master):
+        return self.dirs.pop(0) if self.dirs else ""
+
     def _choose(self, backups):
         self.choose_states.append(self.root.state())
         self.choose_calls.append(backups)
@@ -159,7 +166,9 @@ class AppTestBase(unittest.TestCase):
                                show_detail=lambda m, ev: self.details.append(ev),
                                ical_service=self.ical, edit_url=self._edit_url,
                                show_result=self.results.append,
-                               ask_change_url=self._ask_change)
+                               ask_change_url=self._ask_change,
+                               choose_location=self._choose_location,
+                               ask_directory=self._ask_directory)
         self.root.update()
         return self.app
 
@@ -171,6 +180,13 @@ class AppTestBase(unittest.TestCase):
     def panel_titles(self):
         tree = self.app.panel.tree
         return [tree.item(i)["values"][1] for i in tree.get_children()]
+
+    def wait_fetch(self, app, seconds=5):
+        end = time.monotonic() + seconds
+        while app.fetching and time.monotonic() < end:
+            self.root.update()
+            time.sleep(0.01)
+        self.assertFalse(app.fetching)
 
     def pump(self, seconds):
         end = time.monotonic() + seconds
@@ -834,13 +850,6 @@ class IcalFetchTests(AppTestBase):
         super().setUp()
         self.fetch_text = TWO
 
-    def wait_fetch(self, app, seconds=5):
-        end = time.monotonic() + seconds
-        while app.fetching and time.monotonic() < end:
-            self.root.update()
-            time.sleep(0.01)
-        self.assertFalse(app.fetching)
-
     def test_worker_thread_holds_no_tk_objects(self):
         save_url(self.paths.google_ical, URL)
         app = self.make_app()
@@ -1095,6 +1104,159 @@ class IcalFetchTests(AppTestBase):
         self.repo.set_state("last_fetch", "2026-12-06T08:05")
         app = self.make_app()
         self.assertEqual(app.last_fetch_label.cget("text"), "最終取得 12/06 08:05")
+
+
+MOVE_Q = "予定を {} へ移します（元の場所のファイルは消さずに残します）。よろしいですか？"
+USE_Q = "このフォルダには予定のファイルがあります。そのファイルを使いますか？（今の予定はコピーしません）"
+FAILED = "保存先を変更できませんでした。予定は元の場所のままです。"
+
+
+class LocationTests(AppTestBase):
+    def setUp(self):
+        super().setUp()
+        self.target = Path(self._tmp.name) / "移動先"
+        self.target.mkdir()
+
+    def other_db(self, folder, *titles):
+        c = database.connect(folder / "calendar.db")
+        try:
+            for t in titles:
+                EventRepository(c).add(t, D(2026, 12, 7))
+        finally:
+            c.close()
+
+    def move(self, target, action="choose"):
+        self.location_actions.append(action)
+        if action == "choose":
+            self.dirs.append(str(target))
+        self.app.handle_command("location_settings")
+
+    def test_move_copies_and_shows_events(self):
+        self.repo.add("会議", D(2026, 12, 7))
+        create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 6, 9, 0, 0))
+        self.paths.google_ical.write_bytes(b"blob")
+        old_db = self.paths.db.read_bytes()
+        app = self.make_app()
+        self.move(self.target)
+        self.assertEqual(self.location_asked, [(self.paths.data, True)])
+        self.assertEqual(self.confirms, [MOVE_Q.format(self.target)])
+        self.assertEqual(app.services.paths.data, self.target)
+        self.assertEqual(app.services.paths.base, self.paths.base)
+        self.assertEqual(self.ical.paths.data, self.target)
+        self.assertEqual(self.notes, [f"保存先を変更しました。\n{self.target}"])
+        self.assertEqual(self.panel_titles(), ["会議"])
+        self.assertTrue((self.target / "google_ical.bin").exists())
+        self.assertEqual(len(list_backups(self.target / "backup")), 1)
+        # 移動後の追加は新しい場所へ。元のファイルは消さず、そのまま
+        self.answers.append(save("追加", D(2026, 12, 7)))
+        app.add_event()
+        self.assertEqual(self.panel_titles(), ["会議", "追加"])
+        self.assertEqual(self.paths.db.read_bytes(), old_db)
+        self.assertTrue(self.paths.google_ical.exists())
+        app.handle_command("backup")
+        self.assertEqual(len(list_backups(self.target / "backup")), 2)
+        self.assertEqual(len(list_backups(self.paths.backup_dir)), 1)
+
+    def test_declined_move_changes_nothing(self):
+        self.make_app()
+        self.confirm_answer = False
+        self.move(self.target)
+        self.assertEqual(list(self.target.iterdir()), [])
+        self.assertFalse(self.paths.location.exists())
+        self.assertEqual(self.app.services.paths, self.paths)
+
+    def test_cancelled_folder_picker_changes_nothing(self):
+        self.make_app()
+        self.location_actions.append("choose")
+        self.app.handle_command("location_settings")
+        self.assertEqual(self.confirms, [])
+        self.assertEqual(self.notes, [])
+
+    def test_existing_db_yes_uses_it_without_copy(self):
+        self.repo.add("自分", D(2026, 12, 7))
+        self.other_db(self.target, "別の予定")
+        app = self.make_app()
+        self.move(self.target)
+        self.assertEqual(self.confirms, [USE_Q])
+        self.assertEqual(self.panel_titles(), ["別の予定"])
+        self.assertEqual(app.services.paths.data, self.target)
+        self.assertFalse((self.target / "backup").exists())
+
+    def test_existing_db_no_cancels(self):
+        self.other_db(self.target, "別の予定")
+        app = self.make_app()
+        self.confirm_answer = False
+        self.move(self.target)
+        self.assertEqual(self.confirms, [USE_Q])
+        self.assertEqual(app.services.paths, self.paths)
+        self.assertFalse(self.paths.location.exists())
+
+    def test_rejections(self):
+        self.make_app()
+        inner = self.paths.backup_dir / "x"
+        inner.mkdir()
+        unwritable = Path(self._tmp.name) / "ro"
+        unwritable.mkdir()
+        self.move(self.paths.data)
+        self.move(inner)
+        with mock.patch("desktop_calendar.core.relocate.tempfile.mkstemp",
+                        side_effect=PermissionError):
+            self.move(unwritable)
+        self.assertEqual(self.notes, ["今の保存先と同じフォルダです。",
+                                      "バックアップのフォルダの中は選べません。",
+                                      "このフォルダには書き込めません。別のフォルダを選んでください。"])
+        self.assertEqual(self.confirms, [])
+        self.assertEqual(self.app.services.paths, self.paths)
+
+    def test_failure_keeps_old_folder(self):
+        self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        with mock.patch("desktop_calendar.core.relocate.shutil.copy2",
+                        side_effect=OSError("disk full")):
+            create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 6))
+            self.move(self.target)
+        self.assertEqual(self.notes, [FAILED])
+        self.assertEqual(list(self.target.iterdir()), [])
+        self.assertFalse(self.paths.location.exists())
+        self.assertEqual(app.services.paths, self.paths)
+        self.assertEqual(self.panel_titles(), ["会議"])
+        self.answers.append(save("追加", D(2026, 12, 7)))
+        app.add_event()
+        self.assertEqual(self.panel_titles(), ["会議", "追加"])
+
+    def test_back_to_default(self):
+        self.repo.add("会議", D(2026, 12, 7))
+        app = self.make_app()
+        self.move(self.target)
+        self.move(None, action="default")
+        self.assertEqual(self.location_asked[1], (self.target, False))
+        self.assertEqual(self.confirms[-1], USE_Q)  # 既定の場所には元の予定が残っている
+        self.assertEqual(app.services.paths.data, self.paths.base)
+        self.assertEqual(self.panel_titles(), ["会議"])
+
+    def test_dialog_shows_path_and_default_button_state(self):
+        from desktop_calendar.ui.location_dialog import LocationDialog
+        for is_default, state in ((True, "disabled"), (False, "normal")):
+            d = LocationDialog(self.root, self.target, is_default)
+            self.assertEqual(d.current_label.cget("text"), f"現在の保存先: {self.target}")
+            self.assertEqual(str(d.default_button.cget("state")), state)
+            self.assertEqual([d.choose_button.cget("text"), d.close_button.cget("text")],
+                             ["別のフォルダを選ぶ…", "閉じる"])
+            d.close_button.invoke()
+            self.assertIsNone(d.result)
+
+    def test_blocked_while_fetching(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_text = TWO
+        self.fetch_gate = threading.Event()
+        app = self.make_app()
+        app.start_fetch()
+        self.location_actions.append("choose")
+        app.handle_command("location_settings")
+        self.assertEqual(self.notes, ["取得中です"])
+        self.assertEqual(self.location_asked, [])
+        self.fetch_gate.set()
+        self.wait_fetch(app)
 
 
 if __name__ == "__main__":

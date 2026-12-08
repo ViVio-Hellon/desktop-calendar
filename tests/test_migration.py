@@ -67,8 +67,7 @@ class MigrationTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         r = Path(tmp.name)
-        self.paths = AppPaths(root=r, db=r / "calendar.db", settings=r / "s.json", google_ical=r / "g.bin",
-                              backup_dir=r / "backup", log_dir=r / "logs")
+        self.paths = AppPaths.for_dirs(r)
 
     def _open(self):
         conn = open_with_recovery(self.paths, ask_restore=lambda info: True,
@@ -88,7 +87,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual([r[:7] for r in rows], V1_ROWS)
         for r in rows:
             self.assertEqual(r[7:], ("local", None, None, None, None))
-        self.assertEqual(list(self.paths.root.glob("calendar.db.broken_*")), [])
+        self.assertEqual(list(self.paths.data.glob("calendar.db.broken_*")), [])
         self.assertFalse(needs_migration(conn))
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         self.assertTrue({"sync_state", "idx_events_end", "idx_events_source"} <= names)
@@ -125,7 +124,7 @@ class MigrationTest(unittest.TestCase):
             self._open()
         self.assertTrue(issubclass(MigrationBackupFailed, DatabaseUnavailable))
         self.assertEqual(self.paths.db.read_bytes(), data)
-        self.assertEqual(list(self.paths.root.glob("calendar.db.broken_*")), [])
+        self.assertEqual(list(self.paths.data.glob("calendar.db.broken_*")), [])
 
     def test_migration_failure_rolls_back(self):
         make_v1(self.paths.db)
@@ -143,7 +142,7 @@ class MigrationTest(unittest.TestCase):
                 "SELECT 1 FROM sqlite_master WHERE name='sync_state'").fetchone())
         finally:
             c.close()
-        self.assertEqual(list(self.paths.root.glob("calendar.db.broken_*")), [])
+        self.assertEqual(list(self.paths.data.glob("calendar.db.broken_*")), [])
 
     def test_new_db_is_v2(self):
         conn = self._open()
@@ -165,7 +164,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(self.paths.db.read_bytes(), data)
 
     def test_restore_v1_backup_then_open_migrates(self):
-        old = self.paths.root / "old_v1.db"
+        old = self.paths.data / "old_v1.db"
         make_v1(old)
         self.paths.backup_dir.mkdir()
         c = sqlite3.connect(old)
@@ -178,7 +177,7 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(len(list(self.paths.backup_dir.glob("before_migration_v2_*.db"))), 1)
 
     def test_restore_backup_accepts_v1(self):
-        old = self.paths.root / "old_v1.db"
+        old = self.paths.data / "old_v1.db"
         make_v1(old)
         restore_backup(old, self.paths.db, self.paths.backup_dir, NOW)
         self.assertEqual(version(self.paths.db), 1)

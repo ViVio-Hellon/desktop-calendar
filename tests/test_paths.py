@@ -12,7 +12,8 @@ class PathsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict(os.environ, {"DESKTOP_CALENDAR_HOME": tmp}):
                 p = app_paths()
-            self.assertEqual(p.root, Path(tmp))
+            self.assertEqual(p.base, Path(tmp))
+            self.assertEqual(p.data, Path(tmp))
             self.assertEqual(p.db, Path(tmp) / "calendar.db")
             self.assertEqual(p.settings, Path(tmp) / "settings.json")
             self.assertEqual(p.google_ical, Path(tmp) / "google_ical.bin")

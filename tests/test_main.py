@@ -1,3 +1,4 @@
+import json
 import logging
 import logging.handlers
 import os
@@ -397,6 +398,61 @@ class TestMainRecovery(MainTestBase):
         self.assertIn(str(self.log_path), message)
         self.assertEqual(self.instance.released, 1)
         self.assertIn("database unavailable", self.log_text())
+
+
+class TestMainDataFolder(MainTestBase):
+    def write_location(self, folder):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "location.json").write_text(
+            json.dumps({"data_dir": str(folder)}), encoding="utf-8")
+
+    def test_configured_folder_is_used(self):
+        data = self.home.parent / "data"
+        data.mkdir()
+        self.write_location(data)
+        self.assertEqual(self.run_main(), 0)
+        self.assertTrue((data / "calendar.db").exists())
+        self.assertTrue((data / "backup").is_dir())
+        self.assertFalse(self.db.exists())
+        self.assertTrue((self.home / "settings.json").exists())
+        self.assertTrue(self.log_path.exists())
+        self.messagebox.askyesno.assert_not_called()
+
+    def test_missing_folder_yes_opens_default(self):
+        data = self.home.parent / "外付け" / "data"
+        self.write_location(data)
+        self.messagebox.askyesno.return_value = True
+        self.assertEqual(self.run_main(), 0)
+        self.messagebox.askyesno.assert_called_once_with(
+            "カレンダー", f"保存先 {data} を開けません。\n"
+                         f"［はい］既定の場所 {self.home} で開く／［いいえ］終了")
+        self.assertFalse(data.exists())
+        self.assertFalse(data.parent.exists())
+        self.assertTrue(self.db.exists())
+        saved = json.loads((self.home / "location.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(saved["data_dir"]), self.home.absolute())
+        self.assertEqual(self.mainloop_calls, 1)
+
+    def test_missing_folder_no_exits(self):
+        data = self.home.parent / "外付け"
+        self.write_location(data)
+        self.messagebox.askyesno.return_value = False
+        self.assertEqual(self.run_main(), 0)
+        self.assertFalse(data.exists())
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.mainloop_calls, 0)
+        self.assertEqual(self.trays, [])
+        saved = json.loads((self.home / "location.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(saved["data_dir"]), data)
+        self.assertEqual(self.instance.released, 1)
+
+    def test_broken_location_uses_default(self):
+        self.home.mkdir(parents=True)
+        (self.home / "location.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.run_main(), 0)
+        self.assertTrue(self.db.exists())
+        self.messagebox.askyesno.assert_not_called()
+        self.assertIn("ignored broken location.json", self.log_text())
 
 
 class TestMainErrors(MainTestBase):

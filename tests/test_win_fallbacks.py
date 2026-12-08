@@ -59,7 +59,7 @@ class MenuItemsTest(unittest.TestCase):
         labels = [label for _id, label, _cmd, _checked in items]
         self.assertEqual(labels, ["表示する", None, "常に手前に表示", "Windows起動時に開く", None,
                                   "バックアップを作成", "バックアップから復元…",
-                                  "Googleカレンダーの設定…", None, "終了"])
+                                  "Googleカレンダーの設定…", "保存先の設定…", None, "終了"])
         by_label = {label: (cmd, checked) for _id, label, cmd, checked in items if label}
         self.assertEqual(by_label["表示する"], ("show", False))
         self.assertEqual(by_label["常に手前に表示"], ("topmost", True))
@@ -67,6 +67,7 @@ class MenuItemsTest(unittest.TestCase):
         self.assertEqual(by_label["バックアップを作成"], ("backup", False))
         self.assertEqual(by_label["バックアップから復元…"], ("restore", False))
         self.assertEqual(by_label["Googleカレンダーの設定…"], ("ical_settings", False))
+        self.assertEqual(by_label["保存先の設定…"], ("location_settings", False))
         self.assertEqual(by_label["終了"], ("quit", False))
         flipped = {label: checked for _id, label, _c, checked in
                    tray.menu_items(topmost=False, autostart=True) if label}
@@ -505,7 +506,7 @@ class TrayWithFakeApiTest(unittest.TestCase):
             (MENU, S | C, 2, "常に手前に表示"), (MENU, S, 3, "Windows起動時に開く"),
             (MENU, SEP, 0, None),
             (MENU, S, 4, "バックアップを作成"), (MENU, S, 5, "バックアップから復元…"),
-            (MENU, S, 7, "Googleカレンダーの設定…"),
+            (MENU, S, 7, "Googleカレンダーの設定…"), (MENU, S, 8, "保存先の設定…"),
             (MENU, SEP, 0, None), (MENU, S, 6, "終了")])
         flags = u.TrackPopupMenu.call_args.args[1]
         self.assertTrue(flags & tray.TPM_RETURNCMD)

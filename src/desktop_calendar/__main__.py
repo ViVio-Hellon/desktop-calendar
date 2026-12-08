@@ -21,7 +21,9 @@ from desktop_calendar.win.dpi import enable_dpi_awareness
 from desktop_calendar.win.foreground import bring_to_front
 from desktop_calendar.win.monitors import get_monitors
 from desktop_calendar.win.msgbox import native_error_box
-from desktop_calendar.win.paths import app_paths, resource_path
+from desktop_calendar.core.relocate import is_usable_dir
+from desktop_calendar.win.paths import (
+    app_paths, load_data_dir, resource_path, same_dir, save_data_dir)
 from desktop_calendar.win.single_instance import SingleInstance
 from desktop_calendar.win.tray import CommandPump, TrayIcon
 
@@ -35,6 +37,7 @@ UNAVAILABLE_MESSAGE = (
     "ほかにカレンダーが起動していれば閉じてから、もう一度起動してください。"
     "新しい版のカレンダーで使ったデータの場合は、アプリを更新してください。\n"
     "詳しくはログを確認してください。\n{log_path}")
+FOLDER_QUESTION = "保存先 {path} を開けません。\n［はい］既定の場所 {default} で開く／［いいえ］終了"
 ICON_NAME = "app.ico"
 
 
@@ -166,6 +169,21 @@ def _run(s: _Session) -> int:
     s.root.withdraw()
     s.root.title(APP_TITLE)
     s.root.report_callback_exception = s.report_tk_error
+
+    data = load_data_dir(paths.base)
+    if not same_dir(data, paths.base):
+        # 外付けドライブなどの可能性があるので作らない。黙って既定に切り替えもしない
+        if is_usable_dir(data):
+            paths = app_paths(data=data)
+            log.info("data folder: %s", paths.data)
+        else:
+            log.warning("data folder cannot be opened: %s", data)
+            if not messagebox.askyesno(
+                    APP_TITLE, FOLDER_QUESTION.format(path=data, default=paths.base)):
+                log.info("user chose to exit")
+                return 0
+            save_data_dir(paths.base, paths.base)
+            log.info("data folder reset to the default: %s", paths.base)
 
     try:
         s.conn = open_with_recovery(paths, ask_restore=_ask_restore, inform=_inform)

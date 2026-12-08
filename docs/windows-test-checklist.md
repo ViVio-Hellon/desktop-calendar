@@ -197,3 +197,29 @@ pyw -3.12 run.pyw
 | G17 | `C:\Users\（ユーザー名）\AppData\Local\DesktopCalendar\google_ical.bin` をメモ帳で開く | 文字化けしていて URL が読めない。`C:\Users\（ユーザー名）\AppData\Local\DesktopCalendar\logs\app.log` にも URL・予定名が無い | |
 
 確認が終わったら、`%TEMP%\dc-test-ical` を削除してかまいません。
+
+---
+
+## 4. 保存先の変更
+
+確認には**試用データ**を使います。コマンドプロンプトで次を実行し、同じ窓から起動します。
+
+```
+set DESKTOP_CALENDAR_HOME=%TEMP%\dc-test-loc
+pyw -3.12 run.pyw
+```
+
+`%TEMP%` は `C:\Users\（ユーザー名）\AppData\Local\Temp` です。USB メモリなど外せるドライブがあれば用意します（無ければ L5 は `C:\dc-move` を消して代わりにします）。
+
+| # | 操作 | 期待結果 | 結果（OK/NG/メモ） |
+|---|------|----------|-------------------|
+| L1 | 予定を 2 件作り、トレイの「バックアップを作成」を押す。トレイを右クリックする | 「Googleカレンダーの設定…」の次に「保存先の設定…」がある | |
+| L2 | 「保存先の設定…」を選ぶ | 「現在の保存先: C:\Users\（ユーザー名）\AppData\Local\Temp\dc-test-loc」。［既定の場所に戻す］は押せない | |
+| L3 | ［別のフォルダを選ぶ…］で `C:\dc-move`（空のフォルダを作っておく）を選び、［はい］ | 「保存先を変更しました。」。予定 2 件がそのまま出る。`C:\dc-move` に `calendar.db` と `backup` がある。元の `dc-test-loc\calendar.db` も残っている | |
+| L4 | 予定を 1 件足して終了し、もう一度起動する | 3 件出る（`C:\dc-move` の方を使っている）。`dc-test-loc\location.json` に `C:\dc-move` が書かれている | |
+| L5 | 終了し、`C:\dc-move` の名前を `C:\dc-move-x` に変えて起動する | 「保存先 C:\dc-move を開けません。…」と出る。［いいえ］で終了し、`C:\dc-move` は作られない。もう一度起動して［はい］で既定の場所（予定 2 件）で開く | |
+| L6 | 名前を `C:\dc-move` に戻し、「保存先の設定…」で `C:\dc-move` を選ぶ | 「このフォルダには予定のファイルがあります。そのファイルを使いますか？…」。［はい］で 3 件になる | |
+| L7 | 「保存先の設定…」で同じ `C:\dc-move`、次に `C:\dc-move\backup` を選ぶ | それぞれ「今の保存先と同じフォルダです。」「バックアップのフォルダの中は選べません。」と出て、変わらない | |
+| L8 | Googleカレンダーの取得中に「保存先の設定…」を選ぶ | 「取得中です」と出るだけ | |
+
+確認が終わったら、`%TEMP%\dc-test-loc` と `C:\dc-move` を削除してかまいません。本物のデータ（`C:\Users\（ユーザー名）\AppData\Local\DesktopCalendar`）は削除しません。

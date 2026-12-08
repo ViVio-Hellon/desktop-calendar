@@ -39,7 +39,7 @@ class IcalService:
                  local_tz: tzinfo | None = None,
                  today: Callable[[], date] = date.today,
                  now: Callable[[], datetime] = datetime.now):
-        self._paths = paths
+        self.paths = paths
         self._fetch = fetch
         self._local_tz = local_tz
         self._today = today
@@ -47,7 +47,7 @@ class IcalService:
 
     def prepare(self, index) -> Prepared:
         """URL を読み、取得・解析・展開・突き合わせまで行う。ローカルは変えない。"""
-        url = load_url(self._paths.google_ical)
+        url = load_url(self.paths.google_ical)
         if url is None:
             raise NotConfigured()
         fetch = self._fetch or fetch_mod.fetch_text
@@ -66,7 +66,7 @@ class IcalService:
         """退避を作ってから1トランザクションで反映し、(追加, 変更, 削除) を返す。"""
         p = prepared.plan
         now = self._now()
-        create_fetch_backup(conn, self._paths.backup_dir, now)
+        create_fetch_backup(conn, self.paths.backup_dir, now)
         repo.apply_import(p.adds, p.updates, p.delete_ids)
         try:  # 反映は済んでいる。記録に失敗しても結果は返す
             repo.set_state("last_fetch", now.isoformat(timespec="minutes"))

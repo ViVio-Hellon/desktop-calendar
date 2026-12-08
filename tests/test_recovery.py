@@ -23,8 +23,7 @@ class RecoveryTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         r = Path(tmp.name)
-        self.paths = AppPaths(root=r, db=r / "calendar.db", settings=r / "s.json", google_ical=r / "g.bin",
-                              backup_dir=r / "backup", log_dir=r / "logs")
+        self.paths = AppPaths.for_dirs(r)
         self.asked = []
         self.informed = []
 
@@ -47,7 +46,7 @@ class RecoveryTest(unittest.TestCase):
         self.paths.db.write_bytes(b"not a database" * 200)
 
     def _broken(self):
-        return list(self.paths.root.glob("calendar.db.broken_*"))
+        return list(self.paths.data.glob("calendar.db.broken_*"))
 
     def test_restore_accepted(self):
         self._make_backup()

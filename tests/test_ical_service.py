@@ -39,10 +39,7 @@ class ServiceTestBase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name)
-        self.paths = AppPaths(root=base, db=base / "calendar.db",
-                              settings=base / "settings.json",
-                              google_ical=base / "google_ical.bin",
-                              backup_dir=base / "backup", log_dir=base / "logs")
+        self.paths = AppPaths.for_dirs(base)
         self.conn = database.connect(self.paths.db)
         self.addCleanup(self.conn.close)
         self.repo = EventRepository(self.conn)
