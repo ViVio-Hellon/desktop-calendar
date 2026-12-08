@@ -63,3 +63,55 @@ def ask_location(master, current: Path, is_default: bool) -> str | None:
         pass
     master.wait_window(dialog)
     return dialog.result
+
+
+EXISTING_MESSAGE = ("このフォルダには予定のファイルがあります。\n"
+                    "今の予定を移す（あるファイルは backup に退避）／そのファイルを使う／やめる")
+
+
+class ExistingDialog(tk.Toplevel):
+    """移動先に calendar.db があるときの選択。result は "move" / "use" / None。"""
+
+    def __init__(self, master):
+        super().__init__(master, bg=theme.BG)
+        self.title(TITLE)
+        self.transient(master)
+        self.resizable(False, False)
+        self.result: str | None = None
+        f = theme.fonts(self)
+        self._fonts = f
+        body = tk.Frame(self, bg=theme.BG, padx=12, pady=10)
+        body.pack(fill="both", expand=True)
+        self.message = tk.Label(body, text=EXISTING_MESSAGE, bg=theme.BG, fg=theme.INK,
+                                font=f["day"], anchor="w", justify="left", wraplength=460)
+        self.message.pack(fill="x", pady=(0, 8))
+        bar = tk.Frame(body, bg=theme.BG)
+        bar.pack(fill="x")
+        self.buttons = []
+        for text, value in (("今の予定を移す", "move"), ("そのファイルを使う", "use"),
+                            ("やめる", None)):
+            b = tk.Button(bar, text=text, font=f["day"],
+                          command=lambda v=value: self._done(v))
+            b.pack(side="left", padx=(0, 6))
+            self.buttons.append(b)
+        self.bind("<Escape>", lambda e: self._done(None))
+        self.protocol("WM_DELETE_WINDOW", lambda: self._done(None))
+        self.update_idletasks()
+        x, y = monitors.dialog_origin(master, self.winfo_reqwidth(), self.winfo_reqheight())
+        self.geometry(f"+{x}+{y}")
+        self.buttons[2].focus_set()
+
+    def _done(self, result: str | None) -> None:
+        self.result = result
+        self.destroy()
+
+
+def ask_existing(master) -> str | None:
+    dialog = ExistingDialog(master)
+    dialog.wait_visibility()
+    try:
+        dialog.grab_set()
+    except tk.TclError:
+        pass
+    master.wait_window(dialog)
+    return dialog.result

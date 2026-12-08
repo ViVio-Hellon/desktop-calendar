@@ -126,6 +126,27 @@ class RelocateTest(unittest.TestCase):
         self.assertFalse((self.target / "backup").exists())
         self.assertEqual(load_data_dir(self.paths.base), self.target.absolute())
 
+    def test_replace_existing_moves_old_file_to_backup(self):
+        c = connect(self.target / "calendar.db")
+        EventRepository(c).add("古い", date(2026, 12, 7))
+        c.close()
+        old_target = (self.target / "calendar.db").read_bytes()
+        relocate(self.conn, self.paths, self.target, copy=True, replace_existing=True,
+                 now=datetime(2026, 12, 9, 10, 0, 0))
+        self.assertEqual(self.titles(self.target / "calendar.db"), ["会議"])
+        kept = self.target / "backup" / "calendar_replaced_20261209_100000.db"
+        self.assertEqual(kept.read_bytes(), old_target)
+
+    def test_replace_existing_failure_puts_file_back(self):
+        (self.target / "calendar.db").write_bytes(b"old")
+        with mock.patch.object(relocate_mod.shutil, "copy2", side_effect=OSError("disk full")):
+            with self.assertRaises(RelocateFailed):
+                relocate(self.conn, self.paths, self.target, copy=True, replace_existing=True,
+                         now=datetime(2026, 12, 9, 10, 0, 0))
+        self.assertEqual(list(self.target.iterdir()), [self.target / "calendar.db"])
+        self.assertEqual((self.target / "calendar.db").read_bytes(), b"old")
+        self.assertFalse(self.paths.location.exists())
+
     def test_existing_db_broken_fails_and_keeps_location(self):
         (self.target / "calendar.db").write_bytes(b"not a database" * 200)
         with self.assertRaises(RelocateFailed):

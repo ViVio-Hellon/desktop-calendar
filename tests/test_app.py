@@ -98,6 +98,8 @@ class AppTestBase(unittest.TestCase):
         self.location_actions = []  # 保存先の画面で押すボタン（"choose" / "default" / None）
         self.location_asked = []    # (現在の保存先, 既定か)
         self.dirs = []              # askdirectory の戻り値
+        self.existing_answers = []  # 予定のある保存先での選択（"move" / "use" / None）
+        self.existing_asked = 0
 
     def tearDown(self):
         if self.fetch_gate is not None:
@@ -147,6 +149,10 @@ class AppTestBase(unittest.TestCase):
         self.location_asked.append((current, is_default))
         return self.location_actions.pop(0) if self.location_actions else None
 
+    def _choose_existing(self, master):
+        self.existing_asked += 1
+        return self.existing_answers.pop(0) if self.existing_answers else None
+
     def _ask_directory(self, master):
         return self.dirs.pop(0) if self.dirs else ""
 
@@ -168,7 +174,8 @@ class AppTestBase(unittest.TestCase):
                                show_result=self.results.append,
                                ask_change_url=self._ask_change,
                                choose_location=self._choose_location,
-                               ask_directory=self._ask_directory)
+                               ask_directory=self._ask_directory,
+                               choose_existing=self._choose_existing)
         self.root.update()
         return self.app
 
@@ -1107,7 +1114,6 @@ class IcalFetchTests(AppTestBase):
 
 
 MOVE_Q = "予定を {} へ移します（元の場所のファイルは消さずに残します）。よろしいですか？"
-USE_Q = "このフォルダには予定のファイルがあります。そのファイルを使いますか？（今の予定はコピーしません）"
 FAILED = "保存先を変更できませんでした。予定は元の場所のままです。"
 
 
@@ -1176,8 +1182,9 @@ class LocationTests(AppTestBase):
         self.repo.add("自分", D(2026, 12, 7))
         self.other_db(self.target, "別の予定")
         app = self.make_app()
+        self.existing_answers.append("use")
         self.move(self.target)
-        self.assertEqual(self.confirms, [USE_Q])
+        self.assertEqual((self.existing_asked, self.confirms), (1, []))
         self.assertEqual(self.panel_titles(), ["別の予定"])
         self.assertEqual(app.services.paths.data, self.target)
         self.assertFalse((self.target / "backup").exists())
@@ -1185,9 +1192,8 @@ class LocationTests(AppTestBase):
     def test_existing_db_no_cancels(self):
         self.other_db(self.target, "別の予定")
         app = self.make_app()
-        self.confirm_answer = False
         self.move(self.target)
-        self.assertEqual(self.confirms, [USE_Q])
+        self.assertEqual((self.existing_asked, self.confirms), (1, []))
         self.assertEqual(app.services.paths, self.paths)
         self.assertFalse(self.paths.location.exists())
 
@@ -1228,11 +1234,28 @@ class LocationTests(AppTestBase):
         self.repo.add("会議", D(2026, 12, 7))
         app = self.make_app()
         self.move(self.target)
+        self.answers.append(save("移動後", D(2026, 12, 7)))
+        app.add_event()
+        # 既定の場所には元の予定が残っている。今の予定を移し、残っていたファイルは backup へ
+        self.existing_answers.append("move")
         self.move(None, action="default")
         self.assertEqual(self.location_asked[1], (self.target, False))
-        self.assertEqual(self.confirms[-1], USE_Q)  # 既定の場所には元の予定が残っている
+        self.assertEqual(self.existing_asked, 1)
         self.assertEqual(app.services.paths.data, self.paths.base)
-        self.assertEqual(self.panel_titles(), ["会議"])
+        self.assertEqual(self.panel_titles(), ["会議", "移動後"])
+        self.assertEqual(len(list(self.paths.backup_dir.glob("calendar_replaced_*.db"))), 1)
+
+    def test_existing_dialog(self):
+        from desktop_calendar.ui.location_dialog import ExistingDialog
+        for i, want in enumerate(("move", "use", None)):
+            d = ExistingDialog(self.root)
+            self.assertEqual(d.message.cget("text"),
+                             "このフォルダには予定のファイルがあります。\n"
+                             "今の予定を移す（あるファイルは backup に退避）／そのファイルを使う／やめる")
+            self.assertEqual([b.cget("text") for b in d.buttons],
+                             ["今の予定を移す", "そのファイルを使う", "やめる"])
+            d.buttons[i].invoke()
+            self.assertEqual(d.result, want)
 
     def test_dialog_shows_path_and_default_button_state(self):
         from desktop_calendar.ui.location_dialog import LocationDialog

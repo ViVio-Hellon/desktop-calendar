@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from desktop_calendar.core.database import DatabaseError, connect
@@ -68,14 +69,18 @@ def _integrity_ok(db: Path) -> bool:
 
 
 def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
-             copy: bool) -> AppPaths:
+             copy: bool, replace_existing: bool = False,
+             now: datetime | None = None) -> AppPaths:
     """target へ移し、location.json を書いて新しい AppPaths を返す。接続は閉じない。
 
+    replace_existing=True は target の calendar.db を backup\calendar_replaced_日時.db へ
+    改名してから移す（消さない。失敗したら元へ戻す）。
     copy=False は target にある calendar.db をそのまま使う（開けるか確かめるだけ）。
     失敗は RelocateFailed。このとき target に作ったものは消し、location.json は変えない。
     """
     new = AppPaths.for_dirs(paths.base, Path(target).absolute())
     created: list[Path] = []  # 作った順。失敗したら逆順に消す
+    moved_aside: Path | None = None
 
     def track(p: Path) -> Path:
         if not p.exists():
@@ -84,6 +89,18 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
 
     log.info("relocating data from %s to %s (copy=%s)", paths.data, new.data, copy)
     try:
+        if copy and replace_existing and new.db.exists():
+            if not new.backup_dir.exists():
+                track(new.backup_dir).mkdir()
+            stamp = f"{now or datetime.now():%Y%m%d_%H%M%S}"
+            aside = new.backup_dir / f"calendar_replaced_{stamp}.db"
+            n = 0
+            while aside.exists():
+                n += 1
+                aside = new.backup_dir / f"calendar_replaced_{stamp}_{n}.db"
+            os.replace(new.db, aside)
+            moved_aside = aside
+            log.info("moved the existing database aside to %s", aside)
         if copy:
             tmp = track(new.data / "calendar.db.tmp")
             dest = sqlite3.connect(tmp)
@@ -125,6 +142,13 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
                     p.unlink(missing_ok=True)
             except OSError as e:
                 log.warning("could not remove %s: %s", p, e)
+        if moved_aside is not None:
+            try:
+                os.replace(moved_aside, new.db)
+                if new.backup_dir in created:
+                    new.backup_dir.rmdir()
+            except OSError as e:
+                log.warning("could not put back %s: %s", moved_aside, e)
         raise RelocateFailed(str(exc)) from exc
     log.info("data folder is now %s", new.data)
     return new

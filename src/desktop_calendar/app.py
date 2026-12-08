@@ -34,7 +34,7 @@ from desktop_calendar.ui.day_panel import DayPanel
 from desktop_calendar.ui.event_detail import show_detail as _show_detail
 from desktop_calendar.ui.event_dialog import ask_event as _ask_event
 from desktop_calendar.ui import ical_dialogs
-from desktop_calendar.ui.location_dialog import ask_location
+from desktop_calendar.ui.location_dialog import ask_existing, ask_location
 from desktop_calendar.win.paths import AppPaths
 
 log = logging.getLogger(__name__)
@@ -53,8 +53,6 @@ REREGISTER = "URLを登録し直してください"
 CHANGE_URL_QUESTION = "URLを変更しますか？"
 URL_BUTTON_LABEL = "URLの設定…"
 MOVE_QUESTION = "予定を {} へ移します（元の場所のファイルは消さずに残します）。よろしいですか？"
-USE_EXISTING_QUESTION = ("このフォルダには予定のファイルがあります。"
-                         "そのファイルを使いますか？（今の予定はコピーしません）")
 MOVE_FAILED = "保存先を変更できませんでした。予定は元の場所のままです。"
 MOVED = "保存先を変更しました。\n{}"
 NOT_ICAL_MESSAGE = "予定の形式ではありませんでした。URLを確かめてください。"
@@ -123,7 +121,8 @@ class CalendarApp:
                  show_result: Callable[[str], None] | None = None,
                  ask_change_url: Callable[[], bool] | None = None,
                  choose_location=None,
-                 ask_directory: Callable[[tk.Misc], str] | None = None):
+                 ask_directory: Callable[[tk.Misc], str] | None = None,
+                 choose_existing: Callable[[tk.Misc], str | None] | None = None):
         self.root = root
         self.conn = conn
         self.repo = EventRepository(conn)
@@ -148,6 +147,7 @@ class CalendarApp:
         self._choose_location = self._modal(choose_location or ask_location)
         self._ask_directory = self._modal(ask_directory or (
             lambda master: filedialog.askdirectory(parent=master, mustexist=True)))
+        self._choose_existing = self._modal(choose_existing or ask_existing)
         self.ical = ical_service or IcalService(services.paths)
         self.fetching = False
         self._quit_after_fetch = False
@@ -539,12 +539,18 @@ class CalendarApp:
             log.info("data folder rejected: %s", target)
             self._notify(reason)
             return
-        copy = not has_calendar(target)
-        question = MOVE_QUESTION.format(target) if copy else USE_EXISTING_QUESTION
-        if not self._confirm(question):
-            return
+        replace = False
+        if has_calendar(target):
+            choice = self._choose_existing(self.root)
+            if choice not in ("move", "use"):
+                return
+            copy = replace = choice == "move"
+        else:
+            copy = True
+            if not self._confirm(MOVE_QUESTION.format(target)):
+                return
         try:
-            new = relocate(self.conn, paths, target, copy=copy)
+            new = relocate(self.conn, paths, target, copy=copy, replace_existing=replace)
         except RelocateFailed:
             self._notify(MOVE_FAILED)
             return
