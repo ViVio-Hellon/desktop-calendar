@@ -144,5 +144,58 @@ RRULE:FREQ=WEEKLY;COUNT=3""", extra=NY))
         self.assertEqual(window(dt.date(2027, 1, 15)), (dt.date(2026, 12, 15), dt.date(2028, 1, 15)))
 
 
+
+class _Eastern(dt.tzinfo):
+    """2027-03-14 02:00（壁時計）から夏時間（-4）、それまで -5 の簡易な時差。"""
+    SWITCH = dt.datetime(2027, 3, 14, 7, 0)  # UTC
+
+    def utcoffset(self, d):
+        if d is None:
+            return dt.timedelta(hours=-5)
+        naive = d.replace(tzinfo=None)
+        if d.tzinfo is self:
+            return dt.timedelta(hours=-4 if naive >= dt.datetime(2027, 3, 14, 3) else -5)
+        return dt.timedelta(hours=-5)
+
+    def dst(self, d):
+        return dt.timedelta(0)
+
+    def fromutc(self, d):
+        naive = d.replace(tzinfo=None)
+        off = dt.timedelta(hours=-4 if naive >= self.SWITCH else -5)
+        return (naive + off).replace(tzinfo=self)
+
+
+class DstLocalTzTests(unittest.TestCase):
+    def test_each_occurrence_uses_its_own_offset(self):
+        text = cal("""UID:d1
+SUMMARY:週次
+DTSTART:20270301T150000Z
+DTEND:20270301T160000Z
+RRULE:FREQ=WEEKLY;COUNT=3""")
+        res = to_imported(parse(text), WIN, _Eastern())
+        starts = [(e.event_date, e.start_time) for e in res.events]
+        self.assertEqual(starts, [(dt.date(2027, 3, 1), "10:00"), (dt.date(2027, 3, 8), "10:00"),
+                                  (dt.date(2027, 3, 15), "11:00")])
+        self.assertEqual(sorted(e.source_key for e in res.events),
+                         ["d1|20270301T150000Z", "d1|20270308T150000Z", "d1|20270315T150000Z"])
+
+    def test_floating_key_uses_offset_of_its_own_date(self):
+        text = cal("""UID:f1
+SUMMARY:浮動
+DTSTART:20270315T090000""")
+        res = to_imported(parse(text), WIN, _Eastern())
+        self.assertEqual(res.events[0].start_time, "09:00")
+        self.assertTrue(res.events[0].source_key.endswith("20270315T130000Z"))
+
+    def test_none_means_system_local_per_instant(self):
+        text = cal("""UID:s1
+SUMMARY:x
+DTSTART:20270301T150000Z""")
+        res = to_imported(parse(text), WIN, None)
+        local = dt.datetime(2027, 3, 1, 15, tzinfo=dt.timezone.utc).astimezone()
+        self.assertEqual(res.events[0].start_time, local.strftime("%H:%M"))
+
+
 if __name__ == "__main__":
     unittest.main()

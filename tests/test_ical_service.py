@@ -151,6 +151,15 @@ class ErrorTests(ServiceTestBase):
         self.assertEqual(self.repo.get_state("last_fetch"), last)
 
 
+class LocalTzDefaultTests(ServiceTestBase):
+    def test_default_local_tz_is_per_instant_system_local(self):
+        save_url(self.paths.google_ical, SECRET)
+        svc = IcalService(self.paths, fetch=self._fetch, today=lambda: TODAY, now=lambda: NOW)
+        with mock.patch.object(service_mod, "to_imported", wraps=service_mod.to_imported) as ti:
+            svc.prepare({})
+        self.assertIsNone(ti.call_args.args[2])
+
+
 class StateFailureTests(ServiceTestBase):
     def test_set_state_failure_after_import_still_reports(self):
         save_url(self.paths.google_ical, SECRET)

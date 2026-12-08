@@ -704,6 +704,21 @@ class RestoreTests(AppTestBase):
         path = create_backup(self.conn, self.paths.backup_dir, datetime(2026, 12, 6, 21, 5, 9))
         return eid, BackupInfo(path, datetime(2026, 12, 6, 21, 5, 9))
 
+    def test_restore_v1_backup_is_migrated(self):
+        from tests.test_migration import make_v1
+        old = self.paths.backup_dir / "calendar_20261206_210509.db"
+        make_v1(old)
+        info = BackupInfo(old, datetime(2026, 12, 6, 21, 5, 9))
+        app = self.make_app()
+        self.chosen = info
+        app.handle_command("restore")
+        self.assertEqual(self.notes, ["復元しました。"])
+        self.assertEqual(app.conn.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(EventRepository(app.conn).google_index(), {})
+        app.select(D(2026, 12, 7))
+        self.assertEqual(self.panel_titles(), ["会議"])
+        self.assertTrue(list_backups(self.paths.backup_dir, "before_migration_v2"))
+
     def test_restore_without_backups(self):
         app = self.make_app()
         app.handle_command("restore")

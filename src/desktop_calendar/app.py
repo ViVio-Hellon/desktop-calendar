@@ -15,6 +15,7 @@ from typing import Callable, Protocol
 from desktop_calendar.core import database
 from desktop_calendar.core.backup import BackupInfo, create_backup, list_backups, restore_backup
 from desktop_calendar.core.calendar_grid import clamp, grid_range, month_holidays, move_selection
+from desktop_calendar.core.recovery import migrated
 from desktop_calendar.core.geometry import Rect, place_window
 from desktop_calendar.core.formatting import time_label
 from desktop_calendar.core.repository import EventRepository, ReadOnlyEvent
@@ -534,7 +535,9 @@ class CalendarApp:
     def _reconnect(self) -> bool:
         """DB を開き直す。開けなければ閉じた接続のまま動かさず、知らせて終了する。"""
         try:
-            self.conn = database.connect(self.services.paths.db)
+            # 古い版のバックアップ（v1）なら起動時と同じく移行する（移行前バックアップあり）
+            self.conn = migrated(database.connect(self.services.paths.db),
+                                 self.services.paths, datetime.now)
         except (OSError, sqlite3.Error, database.DatabaseError) as exc:
             log.warning("could not reopen database: %s", exc)
             self._notify("データを開けませんでした。終了します。")

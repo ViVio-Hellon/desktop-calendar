@@ -31,6 +31,11 @@ class BackupInfo:
     created: datetime
 
 
+def unique_backup_path(directory: Path, prefix: str, now: datetime) -> Path:
+    """<prefix>_日時.db の、まだ無い名前（移行前バックアップなどで使う）。"""
+    return _unique_path(directory, prefix, now)
+
+
 def _unique_path(directory: Path, prefix: str, now: datetime) -> Path:
     base = f"{prefix}_{now:%Y%m%d_%H%M%S}"
     candidate = directory / f"{base}.db"

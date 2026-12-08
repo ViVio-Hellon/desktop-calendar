@@ -54,8 +54,8 @@ class IcalService:
         text = fetch(url)
         cal = parse(text)
         win = window(self._today())
-        local_tz = self._local_tz or self._now().astimezone().tzinfo
-        expanded = to_imported(cal, win, local_tz)
+        # None: 各回の時点ごとに PC の時差（夏時間の切り替えも OS の規則で）を使う
+        expanded = to_imported(cal, win, self._local_tz)
         result = plan(index, expanded.events, win)
         log.info("ical prepared: %d events, %d unsupported, %d skipped",
                  len(expanded.events), expanded.unsupported, expanded.skipped)

@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from desktop_calendar.core.backup import _unique_path
+from desktop_calendar.core.backup import unique_backup_path
 from desktop_calendar.core.database import DatabaseUnavailable
 
 log = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ def needs_migration(conn: sqlite3.Connection) -> bool:
 def _backup_before(conn: sqlite3.Connection, backup_dir: Path, now: datetime) -> Path:
     try:
         backup_dir.mkdir(parents=True, exist_ok=True)
-        target = _unique_path(backup_dir, "before_migration_v2", now)
+        target = unique_backup_path(backup_dir, "before_migration_v2", now)
         part = target.with_name(target.name + ".part")
         dest = sqlite3.connect(part)
         try:

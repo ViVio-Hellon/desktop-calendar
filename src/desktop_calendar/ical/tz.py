@@ -104,7 +104,7 @@ class VTimezone:
 
 
 def to_local(
-    m: Moment, zones: dict[str, VTimezone], local_tz: dt.tzinfo
+    m: Moment, zones: dict[str, VTimezone], local_tz: dt.tzinfo | None
 ) -> dt.datetime | dt.date:
     """Moment を PC の現地時刻（tzinfo なし）に直す。終日は date のまま。"""
     value = m.value

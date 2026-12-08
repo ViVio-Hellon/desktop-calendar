@@ -86,8 +86,10 @@ def _overlaps(e: ImportedEvent, win: tuple[dt.date, dt.date]) -> bool:
 
 
 def to_imported(cal: Calendar, window: tuple[dt.date, dt.date],
-                local_tz: dt.tzinfo) -> ExpandResult:
-    """期間に重なる回だけを ImportedEvent にする。1つの予定の失敗はその予定だけ飛ばす。"""
+                local_tz: dt.tzinfo | None) -> ExpandResult:
+    """期間に重なる回だけを ImportedEvent にする。1つの予定の失敗はその予定だけ飛ばす。
+
+    local_tz が None なら PC の現地時刻（各回の時点の時差。tzinfo なしの astimezone）。"""
     zones = cal.timezones
     result = ExpandResult(skipped=cal.skipped)
     masters: list[VEvent] = []
