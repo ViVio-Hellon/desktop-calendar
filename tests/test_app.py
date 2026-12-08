@@ -96,6 +96,8 @@ class AppTestBase(unittest.TestCase):
         self.url_edits = []      # edit_url の戻り値（先頭から）
         self.url_asked = []      # edit_url に渡された registered
         self.results = []
+        self.change_asks = 0
+        self.change_answer = False
 
     def tearDown(self):
         if self.fetch_gate is not None:
@@ -133,8 +135,12 @@ class AppTestBase(unittest.TestCase):
             raise self.fetch_text
         return self.fetch_text
 
-    def _edit_url(self, master, registered):
-        self.url_asked.append(registered)
+    def _ask_change(self):
+        self.change_asks += 1
+        return self.change_answer
+
+    def _edit_url(self, master, registered_host):
+        self.url_asked.append(registered_host)
         return self.url_edits.pop(0) if self.url_edits else None
 
     def _choose(self, backups):
@@ -152,7 +158,8 @@ class AppTestBase(unittest.TestCase):
                                choose_backup=self._choose,
                                show_detail=lambda m, ev: self.details.append(ev),
                                ical_service=self.ical, edit_url=self._edit_url,
-                               show_result=self.results.append)
+                               show_result=self.results.append,
+                               ask_change_url=self._ask_change)
         self.root.update()
         return self.app
 
@@ -963,7 +970,7 @@ class IcalFetchTests(AppTestBase):
         self.url_edits.append(UrlEdit("save", URL, False))
         app.start_fetch()
         self.wait_fetch(app)
-        self.assertEqual(self.url_asked, [False])
+        self.assertEqual(self.url_asked, [None])
         self.assertEqual(load_url(self.paths.google_ical), URL)
         self.assertEqual(self.fetch_calls, [])
 
@@ -973,7 +980,7 @@ class IcalFetchTests(AppTestBase):
         app.start_fetch()
         self.wait_fetch(app)
         self.assertEqual(self.notes, ["URLを登録し直してください\n予定は変更していません。"])
-        self.assertEqual(self.url_asked, [True])
+        self.assertEqual(self.url_asked, [""])
 
     def test_error_messages(self):
         save_url(self.paths.google_ical, URL)
@@ -1007,6 +1014,49 @@ class IcalFetchTests(AppTestBase):
                 self.assertEqual(self.notes, [msg + tail])
                 self.assertNotIn(URL, self.notes[0])
 
+    def test_change_url_asked_after_url_errors(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        asking = [FetchError("http", 404), FetchError("http", 403), FetchError("http", 500),
+                  FetchError("decode"), "<html></html>"]
+        not_asking = [FetchError("network"), FetchError("too_large")]
+        for err in asking + not_asking:
+            with self.subTest(err=str(err)), self.assertLogs("desktop_calendar.app", "WARNING"):
+                self.change_asks = 0
+                self.fetch_text = err
+                app.start_fetch()
+                self.wait_fetch(app)
+                self.assertEqual(self.change_asks, 1 if err in asking else 0)
+        self.assertEqual(self.url_asked, [])
+
+    def test_change_url_yes_opens_settings(self):
+        save_url(self.paths.google_ical, URL)
+        self.fetch_text = FetchError("http", 404)
+        self.change_answer = True
+        self.url_edits.append(UrlEdit("save", URL + "x", False))
+        app = self.make_app()
+        with self.assertLogs("desktop_calendar.app", "WARNING"):
+            app.start_fetch()
+            self.wait_fetch(app)
+        self.assertEqual(self.url_asked, ["calendar.google.com"])
+        self.assertEqual(load_url(self.paths.google_ical), URL + "x")
+
+    def test_settings_button_next_to_fetch_and_blocked(self):
+        save_url(self.paths.google_ical, URL)
+        app = self.make_app()
+        self.assertEqual(app.url_button.cget("text"), "URLの設定…")
+        packed = app.fetch_button.master.pack_slaves()
+        self.assertEqual(packed.index(app.url_button), packed.index(app.fetch_button) + 1)
+        app.url_button.invoke()
+        self.assertEqual(self.url_asked, ["calendar.google.com"])
+        self.fetch_gate = threading.Event()
+        app.start_fetch()
+        app.url_button.invoke()
+        self.assertEqual(self.notes, ["取得中です"])
+        self.assertEqual(len(self.url_asked), 1)
+        self.fetch_gate.set()
+        self.wait_fetch(app)
+
     def test_apply_failure_reports_and_changes_nothing(self):
         save_url(self.paths.google_ical, URL)
         app = self.make_app()
@@ -1025,7 +1075,7 @@ class IcalFetchTests(AppTestBase):
         self.wait_fetch(app)
         self.url_edits.append(UrlEdit("delete", None, True))
         app.handle_command("ical_settings")
-        self.assertEqual(self.url_asked, [True])
+        self.assertEqual(self.url_asked, ["calendar.google.com"])
         self.assertIsNone(load_url(self.paths.google_ical))
         self.assertEqual(self.repo.google_index(), {})
         self.assertEqual(self.panel_titles(), ["自分"])

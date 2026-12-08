@@ -4,13 +4,20 @@ from __future__ import annotations
 import tkinter as tk
 from dataclasses import dataclass
 from tkinter import messagebox
+from typing import Callable
+from urllib.parse import urlparse
 
 from desktop_calendar.ui import theme
 from desktop_calendar.win import monitors
 
 TITLE = "Googleカレンダーの設定"
-HELP = "Googleカレンダーの［設定と共有］→［iCal 形式の非公開アドレス］を貼り付けてください"
-REGISTERED = "登録済み"
+HELP = ("Googleカレンダー → 歯車 →［設定］→ 自分のカレンダー →"
+        "［カレンダーの統合］→［iCal 形式の非公開アドレス］をコピーして貼り付けてください")
+REGISTERED_HOST = "登録中のアドレス: {}"
+REGISTERED_UNREADABLE = "登録済み（読み取れません）"
+REPLACE_HINT = "新しいアドレスを貼り付けて［保存］を押すと置き換わります"
+SHOW_TEXT = "入力中の文字を表示"
+GOOGLE_HOST = "calendar.google.com"
 HTTPS_ONLY = "https:// で始まるアドレスを貼り付けてください。"
 DELETE_EVENTS = "取り込んだ予定も消す"
 
@@ -23,12 +30,15 @@ class UrlEdit:
 
 
 class UrlDialog(tk.Toplevel):
-    def __init__(self, master, registered: bool):
+    def __init__(self, master, registered_host: str | None,
+                 confirm: Callable[[str], bool] | None = None):
         super().__init__(master, bg=theme.BG)
         self.title(TITLE)
         self.transient(master)
         self.resizable(False, False)
         self.result: UrlEdit | None = None
+        registered = registered_host is not None  # "" は登録済みだが読み取れない
+        self._confirm = confirm or (lambda msg: messagebox.askyesno(TITLE, msg, parent=self))
         f = theme.fonts(self)
         self._fonts = f
         s = theme.ui_scale(self)
@@ -43,9 +53,15 @@ class UrlDialog(tk.Toplevel):
 
         label(HELP)
         if registered:
-            label(REGISTERED)
+            label(REGISTERED_HOST.format(registered_host) if registered_host
+                  else REGISTERED_UNREADABLE)
         self.entry = tk.Entry(body, show="●", font=f["day"], width=44)
         self.entry.pack(fill="x", pady=(0, theme.scaled(4, s)))
+        label(REPLACE_HINT)
+        self.show_text = tk.BooleanVar(self, value=False)
+        tk.Checkbutton(body, text=SHOW_TEXT, variable=self.show_text, bg=theme.BG,
+                       font=f["day"], anchor="w",
+                       command=self._toggle_show).pack(fill="x")
         self.error = label("", fg=theme.DOT)
         self.delete_events = tk.BooleanVar(self, value=False)
         buttons = tk.Frame(body, bg=theme.BG)
@@ -69,10 +85,18 @@ class UrlDialog(tk.Toplevel):
         x, y = monitors.dialog_origin(master, self.winfo_reqwidth(), self.winfo_reqheight())
         self.geometry(f"+{x}+{y}")
 
+    def _toggle_show(self) -> None:
+        self.entry.configure(show="" if self.show_text.get() else "●")
+
     def save(self) -> None:
         url = self.entry.get().strip()
         if url[:8].lower() != "https://":
             self.error.configure(text=HTTPS_ONLY)
+            return
+        host = _host_of(url)
+        if host != GOOGLE_HOST and not self._confirm(
+                f"Googleカレンダーのアドレスではないようです（{host or '不明'}）。"
+                "このまま保存しますか？"):
             return
         self.result = UrlEdit("save", url, False)
         self.destroy()
@@ -82,8 +106,20 @@ class UrlDialog(tk.Toplevel):
         self.destroy()
 
 
-def edit_url(master, registered: bool) -> UrlEdit | None:
-    dialog = UrlDialog(master, registered)
+def _host_of(url: str) -> str:
+    """ホスト名だけ返す（パス・クエリは秘密なので扱わない）。"""
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def host_of_registered(url: str) -> str:
+    return _host_of(url)
+
+
+def edit_url(master, registered_host: str | None) -> UrlEdit | None:
+    dialog = UrlDialog(master, registered_host)
     dialog.wait_visibility()
     try:
         dialog.grab_set()

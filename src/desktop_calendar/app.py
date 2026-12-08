@@ -47,6 +47,8 @@ FETCHING_NOTICE = "取得中です"
 NOT_FETCHED = "未取得"
 UNCHANGED = "予定は変更していません。"
 REREGISTER = "URLを登録し直してください"
+CHANGE_URL_QUESTION = "URLを変更しますか？"
+URL_BUTTON_LABEL = "URLの設定…"
 NOT_ICAL_MESSAGE = "予定の形式ではありませんでした。URLを確かめてください。"
 
 _GEOMETRY_RE = re.compile(r"^(\d+)x(\d+)\+(-?\d+)\+(-?\d+)$")
@@ -69,6 +71,12 @@ def _fetch_error_text(exc: Exception) -> str:
     if isinstance(exc, NotICalendar):
         return NOT_ICAL_MESSAGE
     return "Googleカレンダーから取得できませんでした。"
+
+
+def _url_may_be_wrong(exc: Exception) -> bool:
+    if isinstance(exc, FetchError):
+        return exc.kind in ("http", "decode")
+    return isinstance(exc, NotICalendar)
 
 
 def _fetch_worker(service, index, out: queue.Queue) -> None:
@@ -104,7 +112,8 @@ class CalendarApp:
                  notify: Callable[[str], None] | None = None,
                  choose_backup: Callable[[list[BackupInfo]], BackupInfo | None] | None = None,
                  ical_service: IcalService | None = None, edit_url=None,
-                 show_result: Callable[[str], None] | None = None):
+                 show_result: Callable[[str], None] | None = None,
+                 ask_change_url: Callable[[], bool] | None = None):
         self.root = root
         self.conn = conn
         self.repo = EventRepository(conn)
@@ -121,6 +130,8 @@ class CalendarApp:
             lambda msg: messagebox.showinfo(APP_TITLE, msg, parent=root)))
         self._choose_backup = self._modal(
             choose_backup or (lambda backups: ask_backup(root, backups)))
+        self._ask_change_url = self._modal(ask_change_url or (
+            lambda: messagebox.askyesno(APP_TITLE, CHANGE_URL_QUESTION, parent=root)))
         self._edit_url = self._modal(edit_url or ical_dialogs.edit_url)
         self._show_result = self._modal(show_result or (
             lambda text: ical_dialogs.show_result(root, text)))
@@ -158,6 +169,9 @@ class CalendarApp:
         self.fetch_button = tk.Button(bar, text=FETCH_LABEL, font=fonts["small"],
                                       command=self.start_fetch)
         self.fetch_button.pack(side="left")
+        self.url_button = tk.Button(bar, text=URL_BUTTON_LABEL, font=fonts["small"],
+                                    command=self._url_settings_clicked)
+        self.url_button.pack(side="left", padx=(px(4), 0))
         self.last_fetch_label = tk.Label(bar, text=NOT_FETCHED, bg=theme.BG, fg=theme.DOT,
                                          font=fonts["small"])
         self.last_fetch_label.pack(side="left", padx=px(8))
@@ -459,15 +473,22 @@ class CalendarApp:
         log.warning("fetch failed: %s", exc if isinstance(exc, FetchError)
                     else type(exc).__name__)
         self._notify(f"{_fetch_error_text(exc)}\n{UNCHANGED}")
+        if _url_may_be_wrong(exc) and self._ask_change_url():
+            self.ical_settings()
+
+    def _url_settings_clicked(self) -> None:
+        if not self._blocked_by_fetch():
+            self.ical_settings()
 
     def ical_settings(self) -> None:
-        """URL の登録・削除。URL は表示しない。"""
+        """URL の登録・削除。URL のパス・クエリは表示しない（ホスト名のみ）。"""
         self.show_window()
         try:
-            registered = load_url(self.services.paths.google_ical) is not None
+            url = load_url(self.services.paths.google_ical)
+            host = None if url is None else ical_dialogs.host_of_registered(url)
         except UrlUnavailable:
-            registered = True  # 読めなくても削除・登録し直しはできる
-        edit = self._edit_url(self.root, registered)
+            host = ""  # 読めなくても削除・登録し直しはできる
+        edit = self._edit_url(self.root, host)
         if edit is None:
             return
         try:
