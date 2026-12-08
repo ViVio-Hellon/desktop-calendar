@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import queue
 import tkinter as tk
 from datetime import datetime
@@ -130,6 +131,16 @@ def _icon_path() -> Path | None:
     return path if path.is_file() else None
 
 
+def _apply_window_icon(root: tk.Tk, icon: Path | None) -> None:
+    """窓（と子ウィンドウ）の既定アイコンを設定する。Windows 以外・失敗時は何もしない。"""
+    if os.name != "nt" or icon is None:
+        return
+    try:
+        root.iconbitmap(default=str(icon))
+    except tk.TclError as exc:
+        log.debug("could not set the window icon: %s", exc)
+
+
 def _run(s: _Session) -> int:
     enable_dpi_awareness()
     paths = app_paths()
@@ -144,6 +155,7 @@ def _run(s: _Session) -> int:
         return 0
 
     s.root = tk.Tk()
+    _apply_window_icon(s.root, _icon_path())
     s.root.withdraw()
     s.root.title(APP_TITLE)
     s.root.report_callback_exception = s.report_tk_error
