@@ -31,18 +31,18 @@ def time_text(ev: Event) -> str:
 class DetailDialog(tk.Toplevel):
     def __init__(self, master, ev: Event):
         super().__init__(master, bg=theme.BG)
-        self._master = master
         self.title("予定の詳細")
         self.transient(master)
         self.resizable(False, False)
         f = theme.fonts(self)
-        self._fonts = f
-        body = tk.Frame(self, bg=theme.BG, padx=14, pady=12)
+        self._fonts = f  # Font の参照を保持（手放すとウィジェットのフォントが消える）
+        s = theme.ui_scale(self)
+        body = tk.Frame(self, bg=theme.BG, padx=theme.scaled(14, s), pady=theme.scaled(12, s))
         body.pack(fill="both")
 
-        def label(text, font, fg=theme.INK, pady=(0, 6)):
+        def label(text, font, fg=theme.INK, pady=(0, theme.scaled(6, s))):
             tk.Label(body, text=text, bg=theme.BG, fg=fg, font=font, anchor="w",
-                     justify="left", wraplength=360).pack(fill="x", pady=pady)
+                     justify="left", wraplength=theme.scaled(360, s)).pack(fill="x", pady=pady)
 
         label(ev.title, f["day_bold"])
         label(date_text(ev), f["day"], pady=0)
@@ -50,12 +50,13 @@ class DetailDialog(tk.Toplevel):
         memo = tk.Text(body, font=f["day"], width=40, height=5, wrap="word")
         memo.insert("1.0", ev.memo)
         memo.configure(state="disabled")
-        memo.pack(fill="x", pady=(0, 6))
+        memo.pack(fill="x", pady=(0, theme.scaled(6, s)))
         label(NOTICE, f["small"], fg=theme.DOT)
-        tk.Button(body, text="閉じる", font=f["day"], width=10, command=self.destroy
-                  ).pack(side="right")
+        close = tk.Button(body, text="閉じる", font=f["day"], width=10, command=self.destroy)
+        close.pack(side="right")
         self.bind("<Escape>", lambda e: self.destroy())
         self.update_idletasks()
+        close.focus_set()
         x, y = monitors.dialog_origin(master, self.winfo_reqwidth(), self.winfo_reqheight())
         self.geometry(f"+{x}+{y}")
 

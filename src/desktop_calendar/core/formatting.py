@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from datetime import date
+from typing import TYPE_CHECKING
 
-from desktop_calendar.core.repository import Event
+if TYPE_CHECKING:
+    from desktop_calendar.core.repository import Event
 
 WEEKDAYS_JA = ("月", "火", "水", "木", "金", "土", "日")
 

@@ -106,7 +106,8 @@ class AppTestBase(unittest.TestCase):
         self.app = CalendarApp(self.root, self.conn, settings or Settings(), services,
                                today=lambda: self.today, ask_event=self._ask,
                                confirm=self._confirm, notify=self.notes.append,
-                               choose_backup=self._choose, show_detail=lambda m, ev: self.details.append(ev))
+                               choose_backup=self._choose,
+                               show_detail=lambda m, ev: self.details.append(ev))
         self.root.update()
         return self.app
 

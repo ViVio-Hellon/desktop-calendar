@@ -1,9 +1,8 @@
 import unittest
 from datetime import date
 
-from desktop_calendar.core.repository import Event
-
 from desktop_calendar.core.formatting import month_title, panel_heading, time_label
+from desktop_calendar.core.repository import Event
 
 
 class FormattingTest(unittest.TestCase):

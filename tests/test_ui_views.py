@@ -107,7 +107,8 @@ class DayPanelTests(unittest.TestCase):
         self.root.destroy()
 
     def test_panel_heading_and_rows(self):
-        self.p.show(date(2027, 1, 1), "元日", [(5, "終日", "初詣", False), (3, "09:00", "年始挨拶", False)])
+        self.p.show(date(2027, 1, 1), "元日",
+                    [(5, "終日", "初詣", False), (3, "09:00", "年始挨拶", False)])
         self.assertEqual(self.p.heading_text(), "1月1日（金）元日")
         self.assertEqual(self.p.row_ids(), [5, 3])
 
@@ -132,7 +133,8 @@ class DayPanelTests(unittest.TestCase):
         self.assertEqual(self.deleted, [3])
 
     def test_three_rows_in_small_panel_have_scrollbar(self):
-        self.p.show(date(2026, 12, 22), "", [(7, "13:00", "a", False), (8, "15:00", "b", False), (9, "16:30", "c", False)])
+        self.p.show(date(2026, 12, 22), "", [(7, "13:00", "a", False), (8, "15:00", "b", False),
+                     (9, "16:30", "c", False)])
         self.root.update()
         self.assertEqual(self.p.row_ids(), [7, 8, 9])
         self.assertTrue(self.p.scroll.winfo_ismapped())

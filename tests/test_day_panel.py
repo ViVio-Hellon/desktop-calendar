@@ -45,6 +45,15 @@ class GoogleRowTests(unittest.TestCase):
 
     def test_double_click_google_row_opens_detail(self):
         self.p.tree.selection_set("2")
+        x, y, w, h = self.p.tree.bbox("2")
+        for _ in range(2):  # Tk は続けて来た2回の押下を <Double-1> とみなす
+            for seq in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                self.p.tree.event_generate(seq, x=x + 5, y=y + h // 2)
+        self.root.update()
+        self.assertEqual((self.detailed, self.edited), ([2], []))
+
+    def test_enter_on_google_row_opens_detail(self):
+        self.p.tree.selection_set("2")
         self.p.tree.event_generate("<Return>")
         self.root.update()
         self.assertEqual((self.detailed, self.edited), ([2], []))
