@@ -17,10 +17,10 @@
 
 Python 3.12 で、リポジトリのフォルダから次のどちらかで起動します。
 
-- `run.pyw` をダブルクリックする
+- `run.pyw` をダブルクリックする（本物の保存場所 `%LOCALAPPDATA%\DesktopCalendar` を使います）
 - コマンドプロンプトで `pyw -3.12 run.pyw`
 
-予定データを本物と分けて試したいときは、起動の前に環境変数 `DESKTOP_CALENDAR_HOME` で保存先を変えます。
+予定データを本物と分けて試したいときは、コマンドプロンプトを開き、次の 2 行を**同じ窓で**実行します。`set` はその窓の中だけで有効なので、ダブルクリック・スタートメニュー・自動起動で起動したものは本物の保存場所を使います。
 
 ```
 set DESKTOP_CALENDAR_HOME=%TEMP%\dc-test
@@ -43,12 +43,12 @@ Windows 専用のテスト（`tests/test_win_real.py`）は Windows でだけ実
 ```
 %LOCALAPPDATA%\DesktopCalendar\
   calendar.db     予定（SQLite）
-  settings.json   窓の位置・大きさ、常に手前、自動起動
+  settings.json   窓の位置・大きさ、常に手前、表示状態
   backup\         バックアップ
   logs\app.log    ログ（予定名・メモは書きません）
 ```
 
-別の PC へ移すときは、アプリを終了してから、このフォルダをフォルダごと新しい PC の同じ場所へコピーします。
+別の PC へ移すときは、アプリを終了してから、このフォルダをフォルダごと新しい PC の同じ場所へコピーします。自動起動の設定は Windows のレジストリにあり、フォルダをコピーしても移りません。移行先で「Windows起動時に開く」を入れ直してください。
 
 ## バックアップと復元
 
@@ -57,7 +57,17 @@ Windows 専用のテスト（`tests/test_win_real.py`）は Windows でだけ実
 - 「バックアップを作成」: その時点の予定を `backup\` に保存します
 - 「バックアップから復元…」: 保存済みのバックアップを選んで復元します
 
-起動時に 1 日 1 回、自動でもバックアップします（7 世代まで保持）。`calendar.db` が壊れていた場合は、壊れたファイルを `calendar.db.broken_日時` に退避したうえで、最新のバックアップからの復元を案内します。
+起動時に 1 日 1 回、自動でもバックアップします（7 世代まで保持）。
+
+`calendar.db` が壊れていた場合は、壊れたファイルを `calendar.db.broken_日時` に退避したうえで、起動時に次の確認が出ます（日時は最新のバックアップのものです）。「はい」で復元され、`calendar.db.broken_日時` は残ります。
+
+```
+予定データを読み込めませんでした。
+2026/12/08 09:30 のバックアップから復元しますか？
+（元のファイルは保存してあります）
+```
+
+バックアップが 1 つも無い場合は、「予定データを読み込めませんでした。元のファイルは calendar.db.broken_日時 として保存しました。バックアップが無いため、空の状態で起動します。」と出て、空の状態で起動します。
 
 ## EXE の作り方（配布）
 
@@ -67,7 +77,7 @@ EXE は GitHub Actions の Windows 上でだけ作ります（PyInstaller をビ
 2. タグ `v<版数>`（例: `v0.1.0`）を push する。
 3. Actions の `release` ワークフローが、テスト → ビルド → 起動確認 → zip 作成 → Releases への公開まで行う。
 
-タグを push せず、Actions の画面から `release` を手動実行（workflow_dispatch）した場合は、Release は公開されず、実行結果の「Artifacts」に zip（`DesktopCalendar-<版数>`）が出ます。公開前の動作確認にはこちらを使います。zip の中に zip が入っています。
+タグを push せず、Actions の画面から `release` を手動実行（workflow_dispatch）した場合は、Release は公開されず、実行結果の「Artifacts」に zip（`DesktopCalendar-<版数>`）が出ます。公開前の動作確認にはこちらを使います。zip の中に zip が入っています。Artifacts は一定期間で期限切れになります。見つからない・期限切れのときは、Actions → release → Run workflow をブランチ `claude/quirky-wright-j5dcvk` で実行し、その実行結果からダウンロードしてください。
 
 利用者向けの説明（置き場所・更新・アンインストール）は `packaging/README.txt` です。これが配布 zip に `README.txt` として入ります。
 
