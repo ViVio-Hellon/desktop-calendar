@@ -2,7 +2,11 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
+from unittest import mock
+
 from tests.ui_support import make_root
+from desktop_calendar.core.geometry import Rect
+from desktop_calendar.win import monitors
 from desktop_calendar.core.backup import BackupInfo
 from desktop_calendar.ui.backup_picker import BackupPicker, ask_backup
 
@@ -55,6 +59,23 @@ class BackupPickerTests(unittest.TestCase):
         self.root.after(100, lambda: self._picker().cancel())
         self.assertIsNone(ask_backup(self.root, [B_NEW]))
 
+
+    def test_placed_inside_work_area_of_main_window_monitor(self):
+        """主画面の大きさではなく、本体の窓があるモニターの作業領域に収める。"""
+        self.root.geometry("200x150+100+100")
+        self.root.update()
+        area = Rect(300, 200, 1100, 900)
+        asked = []
+
+        def work_area_at(root, x, y):
+            asked.append((x, y))
+            return area
+
+        with mock.patch.object(monitors, "work_area_at", work_area_at):
+            d = BackupPicker(self.root, [B_NEW])
+            d.update()
+        self.assertEqual(asked, [(200, 175)])  # 本体の窓の中心
+        self.assertEqual((d.winfo_x(), d.winfo_y()), (300, 200))
 
 if __name__ == "__main__":
     unittest.main()

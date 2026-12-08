@@ -1,6 +1,6 @@
 import unittest
 
-from desktop_calendar.core.geometry import Rect, place_window
+from desktop_calendar.core.geometry import Rect, fit_in_area, place_window
 from desktop_calendar.core.settings import MIN_HEIGHT, MIN_WIDTH
 
 MON = [Rect(0, 0, 1920, 1080)]
@@ -55,6 +55,20 @@ class PlaceWindowTest(unittest.TestCase):
         work = Rect(0, 0, 200, 300)
         _, _, w, h = place_window(None, None, 260, 430, [work], work)
         self.assertEqual((w, h), (MIN_WIDTH, MIN_HEIGHT))
+
+
+class FitInAreaTest(unittest.TestCase):
+    AREA = Rect(1920, 0, 3840, 1040)  # 右側のモニター（下にタスクバー）
+
+    def test_inside_is_kept(self):
+        self.assertEqual(fit_in_area(2000, 100, 300, 400, self.AREA), (2000, 100))
+
+    def test_pushed_back_inside(self):
+        self.assertEqual(fit_in_area(3700, 900, 300, 400, self.AREA), (3540, 640))
+        self.assertEqual(fit_in_area(100, -50, 300, 400, self.AREA), (1920, 0))
+
+    def test_larger_than_area_aligns_to_top_left(self):
+        self.assertEqual(fit_in_area(2500, 500, 3000, 2000, self.AREA), (1920, 0))
 
 
 if __name__ == "__main__":

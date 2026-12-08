@@ -1,14 +1,17 @@
-"""モニター矩形と主モニターの作業領域の取得。"""
+"""モニター矩形と作業領域の取得。"""
 from __future__ import annotations
 
 import ctypes
 import functools
 import logging
 import sys
+import tkinter as tk
 
-from ..core.geometry import Rect
+from ..core.geometry import Rect, fit_in_area
 
 SPI_GETWORKAREA = 0x0030
+MONITOR_DEFAULTTONEAREST = 0x2
+DIALOG_OFFSET = 30
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +39,8 @@ def _api():
     u.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
                                         wintypes.UINT]
     u.SystemParametersInfoW.restype = wintypes.BOOL
+    u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+    u.MonitorFromPoint.restype = wintypes.HMONITOR
     return u, MONITORINFO, MONITORENUMPROC, wintypes.RECT
 
 
@@ -78,3 +83,37 @@ def get_monitors(root) -> tuple[list[Rect], Rect]:
             log.warning("monitor enumeration failed; using screen size", exc_info=True)
     screen = _screen_rect(root)
     return [screen], screen
+
+
+def _win_work_area_at(x: int, y: int) -> Rect:
+    from ctypes import wintypes
+    u, MONITORINFO, _proc, _rect = _api()
+    hmonitor = u.MonitorFromPoint(wintypes.POINT(x, y), MONITOR_DEFAULTTONEAREST)
+    if not hmonitor:
+        raise OSError("MonitorFromPoint failed")
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    if not u.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return _to_rect(info.rcWork)
+
+
+def work_area_at(root, x: int, y: int) -> Rect:
+    """点 (x, y) があるモニター（無ければ最も近いもの）の作業領域。取れなければ画面サイズ。"""
+    if sys.platform == "win32":
+        try:
+            return _win_work_area_at(x, y)
+        except Exception:
+            log.warning("could not get the monitor work area; using screen size", exc_info=True)
+    return _screen_rect(root)
+
+
+def dialog_origin(master, w: int, h: int) -> tuple[int, int]:
+    """ダイアログ（幅 w・高さ h）の左上。本体の窓の少し右下で、本体のモニターの作業領域に収める。"""
+    try:
+        mx, my = master.winfo_rootx(), master.winfo_rooty()
+        cx, cy = mx + master.winfo_width() // 2, my + master.winfo_height() // 2
+        x, y = mx + DIALOG_OFFSET, my + DIALOG_OFFSET
+    except tk.TclError:
+        x = y = cx = cy = 50
+    return fit_in_area(x, y, w, h, work_area_at(master, cx, cy))

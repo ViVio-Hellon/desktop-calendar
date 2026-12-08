@@ -6,6 +6,7 @@ from tkinter import ttk
 
 from desktop_calendar.core.backup import BackupInfo
 from desktop_calendar.ui import theme
+from desktop_calendar.win import monitors
 
 
 class BackupPicker(tk.Toplevel):
@@ -55,13 +56,7 @@ class BackupPicker(tk.Toplevel):
 
     def _place(self, master) -> None:
         self.update_idletasks()
-        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
-        try:
-            x, y = master.winfo_rootx() + 30, master.winfo_rooty() + 30
-        except tk.TclError:
-            x = y = 50
-        x = max(0, min(x, self.winfo_screenwidth() - w))
-        y = max(0, min(y, self.winfo_screenheight() - h))
+        x, y = monitors.dialog_origin(master, self.winfo_reqwidth(), self.winfo_reqheight())
         self.geometry(f"+{x}+{y}")
 
     def choose(self) -> None:

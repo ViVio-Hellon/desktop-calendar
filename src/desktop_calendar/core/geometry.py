@@ -33,3 +33,10 @@ def place_window(x: int | None, y: int | None, w: int, h: int,
             return (x, y, w, h)
     return (max(work_area.right - w - MARGIN, work_area.left),
             work_area.top + MARGIN, w, h)
+
+
+def fit_in_area(x: int, y: int, w: int, h: int, area: Rect) -> tuple[int, int]:
+    """(x, y) を、幅 w・高さ h の窓が area に収まるようにずらす。大きすぎれば左上に合わせる。"""
+    x = max(area.left, min(x, area.right - w))
+    y = max(area.top, min(y, area.bottom - h))
+    return x, y

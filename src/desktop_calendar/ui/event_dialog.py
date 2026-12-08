@@ -8,6 +8,7 @@ from datetime import date
 from desktop_calendar.core.validation import (
     ValidationError, check_memo, check_title, parse_date, parse_time, validate_event)
 from desktop_calendar.ui import theme
+from desktop_calendar.win import monitors
 
 
 @dataclass(frozen=True)
@@ -79,15 +80,7 @@ class EventDialog(tk.Toplevel):
 
     def _place(self):
         self.update_idletasks()
-        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
-        m = self._master
-        try:
-            x = m.winfo_rootx() + 30
-            y = m.winfo_rooty() + 30
-        except tk.TclError:
-            x = y = 50
-        x = max(0, min(x, self.winfo_screenwidth() - w))
-        y = max(0, min(y, self.winfo_screenheight() - h))
+        x, y = monitors.dialog_origin(self._master, self.winfo_reqwidth(), self.winfo_reqheight())
         self.geometry(f"+{x}+{y}")
 
     def error_text(self, field: str) -> str:

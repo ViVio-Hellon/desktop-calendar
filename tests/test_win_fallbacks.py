@@ -170,6 +170,54 @@ class TkFallbackTest(unittest.TestCase):
         self.assertIsNone(foreground.bring_to_front(self.root))
 
 
+class _FakeMonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+class WorkAreaAtTest(unittest.TestCase):
+    """点を含むモニターの作業領域（ダイアログの配置に使う）。"""
+
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(self.root.destroy)
+        self.screen = Rect(0, 0, self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+
+    def _fake_api(self, hmonitor=0x10, info_ok=True):
+        u = mock.MagicMock(name="user32")
+        u.MonitorFromPoint.return_value = hmonitor
+
+        def get_info(hmon, ref):
+            info = ref._obj
+            info.rcMonitor = wintypes.RECT(1920, 0, 3840, 1080)
+            info.rcWork = wintypes.RECT(1920, 0, 3840, 1040)
+            return info_ok
+
+        u.GetMonitorInfoW.side_effect = get_info
+        return (u, _FakeMonitorInfo, None, wintypes.RECT)
+
+    def test_work_area_of_monitor_at_point(self):
+        api = self._fake_api()
+        with mock.patch.object(sys, "platform", "win32"), \
+                mock.patch.object(monitors, "_api", return_value=api):
+            self.assertEqual(monitors.work_area_at(self.root, 2500, 300),
+                             Rect(1920, 0, 3840, 1040))
+        u = api[0]
+        point, flags = u.MonitorFromPoint.call_args.args
+        self.assertEqual((point.x, point.y, flags), (2500, 300, monitors.MONITOR_DEFAULTTONEAREST))
+
+    def test_failure_falls_back_to_screen(self):
+        for api in (self._fake_api(hmonitor=None), self._fake_api(info_ok=False)):
+            with mock.patch.object(sys, "platform", "win32"), \
+                    mock.patch.object(monitors, "_api", return_value=api), \
+                    self.assertLogs("desktop_calendar.win.monitors", level="WARNING"):
+                self.assertEqual(monitors.work_area_at(self.root, 2500, 300), self.screen)
+
+    @unittest.skipUnless(NOT_WINDOWS, "Windows 以外での代替動作")
+    def test_screen_outside_windows(self):
+        self.assertEqual(monitors.work_area_at(self.root, 10, 10), self.screen)
+
+
 class CommandPumpTest(unittest.TestCase):
     def setUp(self):
         self.root = make_root()

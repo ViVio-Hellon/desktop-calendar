@@ -2,7 +2,11 @@ import unittest
 import tkinter as tk
 from datetime import date
 
+from unittest import mock
+
 from tests.ui_support import make_root
+from desktop_calendar.core.geometry import Rect
+from desktop_calendar.win import monitors
 from desktop_calendar.ui.event_dialog import EventDialog, ask_event
 
 
@@ -138,6 +142,23 @@ class EventDialogTests(unittest.TestCase):
         r = ask_event(self.root, event_date=date(2026, 12, 7))
         self.assertEqual((r.action, r.title), ("save", "予定"))
 
+
+    def test_placed_inside_work_area_of_main_window_monitor(self):
+        """主画面の大きさではなく、本体の窓があるモニターの作業領域に収める。"""
+        self.root.geometry("200x150+100+100")
+        self.root.update()
+        area = Rect(300, 200, 1100, 900)
+        asked = []
+
+        def work_area_at(root, x, y):
+            asked.append((x, y))
+            return area
+
+        with mock.patch.object(monitors, "work_area_at", work_area_at):
+            d = self._make()
+            d.update()
+        self.assertEqual(asked, [(200, 175)])  # 本体の窓の中心
+        self.assertEqual((d.winfo_x(), d.winfo_y()), (300, 200))
 
 if __name__ == "__main__":
     unittest.main()
