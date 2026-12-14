@@ -341,7 +341,7 @@ class CalendarApp:
         if event is None:
             self.refresh()
             return
-        if event.is_imported:  # 見るだけ。削除は Google カレンダー側で
+        if event.is_imported:  # 見るだけ。削除は取り込み元（Google・iCloud）側で
             return
         if self._confirm(f"「{event.title}」を削除しますか？"):
             self.repo.delete(event_id)

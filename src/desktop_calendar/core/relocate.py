@@ -85,8 +85,8 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
     """target へ移し、location.json を書いて新しい AppPaths を返す。接続は閉じない。
 
     copy=True: 今の予定を写す。replace_existing=True なら target の calendar.db を
-    backup\calendar_replaced_日時.db へ改名してから写す。target の google_ical.bin・
-    icloud_ical.bin は backup\google_ical_replaced_日時.bin などへ改名してから置き換える
+    backup/calendar_replaced_日時.db へ改名してから写す。target の google_ical.bin・
+    icloud_ical.bin は backup/google_ical_replaced_日時.bin などへ改名してから置き換える
     （どれも消さない）。
     copy=False: target の calendar.db をそのまま使う（開けるか確かめる）。URL が target に
     無ければ写し、バックアップは target に無いものだけ写す。
