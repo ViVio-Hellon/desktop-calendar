@@ -91,6 +91,12 @@ def _url_may_be_wrong(exc: Exception) -> bool:
     return isinstance(exc, NotICalendar)
 
 
+def _content_size(root: tk.Misc) -> tuple[int, int]:
+    """中身（暦・予定・下の帯）が見切れずに収まる窓の大きさ（画素）。"""
+    root.update_idletasks()
+    return root.winfo_reqwidth(), root.winfo_reqheight()
+
+
 def _fetch_worker(service, index, source, out: queue.Queue) -> None:
     """別スレッド: 取得・解析だけ。DB・Tk には触れず、結果はキューで返す。"""
     try:
@@ -192,7 +198,7 @@ class CalendarApp:
         self.panel.grid(row=1, column=0, sticky="nsew")
         fonts = theme.fonts(root)
         self._bar_fonts = fonts  # Font の参照を保持
-        # 下の帯: 取り込み元ごとに1行（取得・URLの設定・最終取得）
+        # 下の帯: 取り込み元ごとに［取得］［URLの設定…］、その下に最終取得（狭い幅でも見切れない）
         self.fetch_buttons: dict[str, tk.Button] = {}
         self.url_buttons: dict[str, tk.Button] = {}
         self.last_fetch_labels: dict[str, tk.Label] = {}
@@ -203,14 +209,14 @@ class CalendarApp:
             self.fetch_buttons[source.key] = b = tk.Button(
                 bar, text=FETCH_LABEL_FORMAT.format(source.label), font=fonts["small"],
                 command=lambda s=source: self._fetch_clicked(s))
-            b.pack(side="left")
+            b.grid(row=0, column=0, sticky="w")
             self.url_buttons[source.key] = b = tk.Button(
                 bar, text=URL_BUTTON_LABEL, font=fonts["small"],
                 command=lambda s=source: self._url_settings_clicked(s))
-            b.pack(side="left", padx=(px(4), 0))
+            b.grid(row=0, column=1, sticky="w", padx=(px(4), 0))
             self.last_fetch_labels[source.key] = lb = tk.Label(
                 bar, text=NOT_FETCHED, bg=theme.BG, fg=theme.DOT, font=fonts["small"])
-            lb.pack(side="left", padx=px(8))
+            lb.grid(row=1, column=0, columnspan=2, sticky="w")
         self.fetch_button = self.fetch_buttons[GOOGLE.key]
         self.url_button = self.url_buttons[GOOGLE.key]
         self.last_fetch_label = self.last_fetch_labels[GOOGLE.key]
@@ -688,9 +694,12 @@ class CalendarApp:
         s = self.settings
         px = self._px
         # 既定・最小サイズは表示倍率に合わせる。保存したサイズは保存した画素数のまま
-        width = s.width if s.width is not None else px(DEFAULT_WIDTH)
-        height = s.height if s.height is not None else px(DEFAULT_HEIGHT)
-        min_w, min_h = px(MIN_WIDTH), px(MIN_HEIGHT)
+        # 最小サイズは中身（下の帯の2行・ボタンの文字）が見切れない大きさ以上にする
+        req_w, req_h = _content_size(self.root)
+        min_w = max(px(MIN_WIDTH), req_w)
+        min_h = max(px(MIN_HEIGHT), req_h)
+        width = s.width if s.width is not None else max(px(DEFAULT_WIDTH), min_w)
+        height = s.height if s.height is not None else max(px(DEFAULT_HEIGHT), min_h)
         x, y, w, h = place_window(s.x, s.y, width, height, monitors, work,
                                   min_w=min_w, min_h=min_h)
         self.root.geometry(f"{w}x{h}+{x}+{y}")

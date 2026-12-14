@@ -69,6 +69,11 @@ class AppTestBase(unittest.TestCase):
         self.conn = database.connect(self.paths.db)
         self.repo = EventRepository(self.conn)
         self.root = make_root()
+        # 既定・最小サイズの数値を確かめるテストのため、中身の大きさは文字の形に左右させない
+        # （中身に合わせて広がることは ContentSizeTests で実物の大きさで確かめる）
+        size = mock.patch("desktop_calendar.app._content_size", return_value=(0, 0))
+        size.start()
+        self.addCleanup(size.stop)
         self.today = D(2026, 12, 7)
         self.autostart = FakeAutostart()
         self.answers = []        # ask_event の戻り値（先頭から）
@@ -653,6 +658,35 @@ class HighDpiTests(AppTestBase):
         return x1 - x0
 
 
+class ContentSizeTests(AppTestBase):
+    """最小サイズでも下の帯（Google・iCloud の2行とボタン・最終取得）が見切れない。"""
+
+    def test_minimum_size_fits_content(self):
+        size = mock.patch("desktop_calendar.app._content_size",
+                          side_effect=lambda root: (root.update_idletasks(),
+                                                    root.winfo_reqwidth(),
+                                                    root.winfo_reqheight())[1:])
+        with size:
+            app = self.make_app()
+        self.root.geometry("1x1")  # 最小サイズまで縮める
+        self.root.update()
+        min_w, min_h = self.root.minsize()
+        self.assertGreaterEqual(self.root.winfo_width(), min_w)
+        self.assertGreaterEqual(self.root.winfo_height(), min_h)
+        for key in ("google", "icloud"):
+            for w in (app.fetch_buttons[key], app.url_buttons[key], app.last_fetch_labels[key]):
+                right = w.winfo_rootx() + w.winfo_reqwidth()
+                bottom = w.winfo_rooty() + w.winfo_reqheight()
+                self.assertLessEqual(right, self.root.winfo_rootx() + self.root.winfo_width(), w)
+                self.assertLessEqual(bottom, self.root.winfo_rooty() + self.root.winfo_height(), w)
+
+    def test_minimum_never_below_constants(self):
+        self.root.tk.call("tk", "scaling", DPI_100)  # Windows の 100%（96 dpi）
+        with mock.patch("desktop_calendar.app._content_size", return_value=(10, 10)):
+            self.make_app()
+        self.assertEqual(self.root.minsize(), (220, 360))
+
+
 class TrayCommandTests(AppTestBase):
     def test_tray_checks_at_startup(self):
         self.autostart.on = True
@@ -1061,8 +1095,9 @@ class IcalFetchTests(AppTestBase):
         save_url(self.paths.google_ical, URL)
         app = self.make_app()
         self.assertEqual(app.url_button.cget("text"), "URLの設定…")
-        packed = app.fetch_button.master.pack_slaves()
-        self.assertEqual(packed.index(app.url_button), packed.index(app.fetch_button) + 1)
+        self.assertEqual(app.fetch_button.grid_info()["row"], app.url_button.grid_info()["row"])
+        self.assertEqual(app.url_button.grid_info()["column"],
+                         app.fetch_button.grid_info()["column"] + 1)
         app.url_button.invoke()
         self.assertEqual(self.url_asked, ["calendar.google.com"])
         self.fetch_gate = threading.Event()
