@@ -1,4 +1,4 @@
-"""Googleカレンダー（iCal）の設定画面と取得結果の表示。URL は画面に出さない。"""
+"""Googleカレンダー・iCloudカレンダー（iCal）の設定画面と取得結果の表示。URL は画面に出さない。"""
 from __future__ import annotations
 
 import tkinter as tk
@@ -7,17 +7,18 @@ from tkinter import messagebox
 from typing import Callable
 from urllib.parse import urlparse
 
+from desktop_calendar.ical.sources import GOOGLE, Source, normalize_url
 from desktop_calendar.ui import theme
 from desktop_calendar.win import monitors
 
-TITLE = "Googleカレンダーの設定"
-HELP = ("Googleカレンダー → 歯車 →［設定］→ 自分のカレンダー →"
-        "［カレンダーの統合］→［iCal 形式の非公開アドレス］をコピーして貼り付けてください")
+TITLE_FORMAT = "{}の設定"
+TITLE = TITLE_FORMAT.format(GOOGLE.label)
+HELP = GOOGLE.help_text
 REGISTERED_HOST = "登録中のアドレス: {}"
 REGISTERED_UNREADABLE = "登録済み（読み取れません）"
 REPLACE_HINT = "新しいアドレスを貼り付けて［保存］を押すと置き換わります"
 SHOW_TEXT = "入力中の文字を表示"
-GOOGLE_HOST = "calendar.google.com"
+GOOGLE_HOST = GOOGLE.allowed_host_suffix
 HTTPS_ONLY = "https:// で始まるアドレスを貼り付けてください。"
 DELETE_EVENTS = "取り込んだ予定も消す"
 
@@ -31,14 +32,16 @@ class UrlEdit:
 
 class UrlDialog(tk.Toplevel):
     def __init__(self, master, registered_host: str | None,
-                 confirm: Callable[[str], bool] | None = None):
+                 confirm: Callable[[str], bool] | None = None, source: Source = GOOGLE):
         super().__init__(master, bg=theme.BG)
-        self.title(TITLE)
+        title = TITLE_FORMAT.format(source.label)
+        self.title(title)
+        self.source = source
         self.transient(master)
         self.resizable(False, False)
         self.result: UrlEdit | None = None
         registered = registered_host is not None  # "" は登録済みだが読み取れない
-        self._confirm = confirm or (lambda msg: messagebox.askyesno(TITLE, msg, parent=self))
+        self._confirm = confirm or (lambda msg: messagebox.askyesno(title, msg, parent=self))
         f = theme.fonts(self)
         self._fonts = f
         s = theme.ui_scale(self)
@@ -51,7 +54,7 @@ class UrlDialog(tk.Toplevel):
             w.pack(fill="x", pady=(0, theme.scaled(6, s)))
             return w
 
-        label(HELP)
+        label(source.help_text)
         if registered:
             label(REGISTERED_HOST.format(registered_host) if registered_host
                   else REGISTERED_UNREADABLE)
@@ -89,13 +92,13 @@ class UrlDialog(tk.Toplevel):
         self.entry.configure(show="" if self.show_text.get() else "●")
 
     def save(self) -> None:
-        url = self.entry.get().strip()
+        url = normalize_url(self.entry.get())  # webcal:// は https:// に直す
         if url[:8].lower() != "https://":
             self.error.configure(text=HTTPS_ONLY)
             return
         host = _host_of(url)
-        if host != GOOGLE_HOST and not self._confirm(
-                f"Googleカレンダーのアドレスではないようです（{host or '不明'}）。"
+        if not self.source.host_ok(host) and not self._confirm(
+                f"{self.source.label}のアドレスではないようです（{host or '不明'}）。"
                 "このまま保存しますか？"):
             return
         self.result = UrlEdit("save", url, False)
@@ -118,8 +121,9 @@ def host_of_registered(url: str) -> str:
     return _host_of(url)
 
 
-def edit_url(master, registered_host: str | None) -> UrlEdit | None:
-    dialog = UrlDialog(master, registered_host)
+def edit_url(master, registered_host: str | None,
+             source: Source = GOOGLE) -> UrlEdit | None:
+    dialog = UrlDialog(master, registered_host, source=source)
     dialog.wait_visibility()
     try:
         dialog.grab_set()

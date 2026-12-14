@@ -8,6 +8,8 @@ import os
 import sys
 from pathlib import Path
 
+from desktop_calendar.ical.sources import normalize_url
+
 _TEST_PREFIX = b"TEST:"  # Windows 以外（テスト・開発用）。暗号化ではない
 
 
@@ -69,6 +71,8 @@ def _dpapi(data: bytes, *, protect: bool) -> bytes:
 
 
 def save_url(path: Path, url: str) -> None:
+    """webcal:// は https:// に直して保存する。それ以外は https:// だけ。"""
+    url = normalize_url(url)
     if url[:8].lower() != "https://":
         raise ValueError("https:// のURLだけ保存できます")
     path = Path(path)

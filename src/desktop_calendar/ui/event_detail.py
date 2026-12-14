@@ -1,4 +1,4 @@
-"""Google から取り込んだ予定の詳細（見るだけのモーダル）。"""
+"""Google・iCloud から取り込んだ予定の詳細（見るだけのモーダル）。"""
 from __future__ import annotations
 
 import tkinter as tk
@@ -6,6 +6,7 @@ from datetime import date
 
 from desktop_calendar.core.formatting import WEEKDAYS_JA
 from desktop_calendar.core.repository import Event
+from desktop_calendar.ical.sources import by_origin
 from desktop_calendar.ui import theme
 from desktop_calendar.win import monitors
 
@@ -51,7 +52,8 @@ class DetailDialog(tk.Toplevel):
         memo.insert("1.0", ev.memo)
         memo.configure(state="disabled")
         memo.pack(fill="x", pady=(0, theme.scaled(6, s)))
-        label(NOTICE, f["small"], fg=theme.DOT)
+        source = by_origin(ev.origin)
+        label(source.detail_notice if source else NOTICE, f["small"], fg=theme.DOT)
         close = tk.Button(body, text="閉じる", font=f["day"], width=10, command=self.destroy)
         close.pack(side="right")
         self.bind("<Escape>", lambda e: self.destroy())

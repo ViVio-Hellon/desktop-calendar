@@ -1,4 +1,4 @@
-"""Googleカレンダー（iCal）の取得から反映までの手順。
+"""Googleカレンダー・iCloudカレンダー（iCal）の取得から反映までの手順。
 
 prepare は別スレッドで動かす（DB・Tk に触れない）。apply は画面側のスレッドで動かす。
 URL・予定名はログにも例外にも出さない。
@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, tzinfo
 from typing import Callable
 
@@ -17,6 +17,7 @@ from desktop_calendar.ical import fetch as fetch_mod
 from desktop_calendar.ical.expand import to_imported, window
 from desktop_calendar.ical.parser import parse
 from desktop_calendar.ical.planner import ImportPlan, plan
+from desktop_calendar.ical.sources import GOOGLE, Source, url_path
 from desktop_calendar.ical.url_store import load_url
 from desktop_calendar.win.paths import AppPaths
 
@@ -32,6 +33,7 @@ class Prepared:
     plan: ImportPlan
     unsupported: int
     skipped: int
+    source: Source = GOOGLE
 
 
 class IcalService:
@@ -45,9 +47,10 @@ class IcalService:
         self._today = today
         self._now = now
 
-    def prepare(self, index) -> Prepared:
-        """URL を読み、取得・解析・展開・突き合わせまで行う。ローカルは変えない。"""
-        url = load_url(self.paths.google_ical)
+    def prepare(self, index, source: Source = GOOGLE) -> Prepared:
+        """URL を読み、取得・解析・展開・突き合わせまで行う。ローカルは変えない。
+        index は source.origin の行だけ（他の取り込み元の行は消す対象にならない）。"""
+        url = load_url(url_path(self.paths, source))
         if url is None:
             raise NotConfigured()
         fetch = self._fetch or fetch_mod.fetch_text
@@ -56,10 +59,13 @@ class IcalService:
         win = window(self._today())
         # None: 各回の時点ごとに PC の時差（夏時間の切り替えも OS の規則で）を使う
         expanded = to_imported(cal, win, self._local_tz)
-        result = plan(index, expanded.events, win)
-        log.info("ical prepared: %d events, %d unsupported, %d skipped",
-                 len(expanded.events), expanded.unsupported, expanded.skipped)
-        return Prepared(result, expanded.unsupported, expanded.skipped)
+        events = expanded.events
+        if source.key_prefix:  # 同じ UID が別の取り込み元にあっても重ならないように
+            events = [replace(e, source_key=source.key_prefix + e.source_key) for e in events]
+        result = plan(index, events, win)
+        log.info("ical prepared (%s): %d events, %d unsupported, %d skipped", source.key,
+                 len(events), expanded.unsupported, expanded.skipped)
+        return Prepared(result, expanded.unsupported, expanded.skipped, source)
 
     def apply(self, repo: EventRepository, conn: sqlite3.Connection,
               prepared: Prepared) -> tuple[int, int, int]:
@@ -67,12 +73,13 @@ class IcalService:
         p = prepared.plan
         now = self._now()
         create_fetch_backup(conn, self.paths.backup_dir, now)
-        repo.apply_import(p.adds, p.updates, p.delete_ids)
+        source = prepared.source
+        repo.apply_import(p.adds, p.updates, p.delete_ids, origin=source.origin)
         try:  # 反映は済んでいる。記録に失敗しても結果は返す
-            repo.set_state("last_fetch", now.isoformat(timespec="minutes"))
-            repo.set_state("last_result", "ok")
+            repo.set_state(source.last_fetch_key, now.isoformat(timespec="minutes"))
+            repo.set_state(source.last_result_key, "ok")
         except Exception as exc:
             log.warning("could not record the fetch time: %s", type(exc).__name__)
         counts = (len(p.adds), len(p.updates), len(p.delete_ids))
-        log.info("ical applied: %d added, %d updated, %d deleted", *counts)
+        log.info("ical applied (%s): %d added, %d updated, %d deleted", source.key, *counts)
         return counts

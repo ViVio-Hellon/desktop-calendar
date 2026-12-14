@@ -22,12 +22,17 @@ class Event:
     end_time: str | None = None
 
     @property
+    def is_imported(self) -> bool:
+        """Google・iCloud などから取り込んだ予定（見るだけ）。"""
+        return self.origin != "local"
+
+    @property
     def is_google(self) -> bool:
         return self.origin == "google"
 
 
 class ReadOnlyEvent(Exception):
-    """Google から取り込んだ予定は見るだけで、変更・削除できない。"""
+    """取り込んだ予定（Google・iCloud）は見るだけで、変更・削除できない。"""
 
 
 @dataclass(frozen=True)
@@ -76,13 +81,13 @@ class EventRepository:
                 "UPDATE events SET title=?, event_date=?, start_time=?, memo=?, updated_at=?"
                 " WHERE id=? AND origin='local'", (t, d.isoformat(), st, m, _now(), event_id))
         if cur.rowcount == 0:
-            self._raise_if_google(event_id)
+            self._raise_if_imported(event_id)
             raise KeyError(event_id)
 
-    def _raise_if_google(self, event_id) -> None:
+    def _raise_if_imported(self, event_id) -> None:
         row = self._conn.execute(
             "SELECT origin FROM events WHERE id=?", (event_id,)).fetchone()
-        if row and row[0] == "google":
+        if row and row[0] != "local":
             raise ReadOnlyEvent(event_id)
 
     def delete(self, event_id) -> None:
@@ -90,7 +95,7 @@ class EventRepository:
             cur = self._conn.execute(
                 "DELETE FROM events WHERE id=? AND origin='local'", (event_id,))
         if cur.rowcount == 0:
-            self._raise_if_google(event_id)
+            self._raise_if_imported(event_id)
 
     def get(self, event_id) -> Event | None:
         row = self._conn.execute(
@@ -118,41 +123,52 @@ class EventRepository:
                 d += timedelta(days=1)
         return days
 
-    def google_index(self) -> dict[str, tuple[int, str, date, date | None]]:
+    def source_index(self, origin: str) -> dict[str, tuple[int, str, date, date | None]]:
         rows = self._conn.execute(
             "SELECT source_key, id, source_hash, event_date, end_date FROM events"
-            " WHERE origin='google'").fetchall()
+            " WHERE origin=?", (origin,)).fetchall()
         return {r[0]: (r[1], r[2], date.fromisoformat(r[3]),
                        date.fromisoformat(r[4]) if r[4] else None) for r in rows}
 
+    def google_index(self) -> dict[str, tuple[int, str, date, date | None]]:
+        return self.source_index("google")
+
     def apply_import(self, adds: list[ImportedEvent],
                      updates: list[tuple[int, ImportedEvent]],
-                     delete_ids: list[int]) -> None:
-        """Google の予定だけを1トランザクションで反映する（途中で失敗したら全部戻る）。"""
+                     delete_ids: list[int], origin: str = "google") -> None:
+        """origin の予定だけを1トランザクションで反映する（途中で失敗したら全部戻る）。
+        他の取り込み元・自分で入れた予定の行は変えない。"""
+        if origin == "local":
+            raise ValueError("local events are not imported")
         now = _now()
         with self._conn:
             for i in delete_ids:
-                self._conn.execute("DELETE FROM events WHERE id=? AND origin='google'", (i,))
+                self._conn.execute("DELETE FROM events WHERE id=? AND origin=?", (i, origin))
             for i, e in updates:
                 self._conn.execute(
                     "UPDATE events SET title=?, event_date=?, start_time=?, memo=?, end_date=?,"
                     " end_time=?, source_key=?, source_hash=?, updated_at=?"
-                    " WHERE id=? AND origin='google'",
+                    " WHERE id=? AND origin=?",
                     (e.title, e.event_date.isoformat(), e.start_time, e.memo,
                      e.end_date.isoformat() if e.end_date else None, e.end_time,
-                     e.source_key, e.source_hash, now, i))
+                     e.source_key, e.source_hash, now, i, origin))
             for e in adds:
                 self._conn.execute(
                     "INSERT INTO events (title, event_date, start_time, memo, created_at,"
                     " updated_at, origin, source_key, source_hash, end_date, end_time)"
-                    " VALUES (?, ?, ?, ?, ?, ?, 'google', ?, ?, ?, ?)",
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (e.title, e.event_date.isoformat(), e.start_time, e.memo, now, now,
-                     e.source_key, e.source_hash,
+                     origin, e.source_key, e.source_hash,
                      e.end_date.isoformat() if e.end_date else None, e.end_time))
 
-    def delete_all_google(self) -> int:
+    def delete_all_from(self, origin: str) -> int:
+        if origin == "local":
+            raise ValueError("local events are not imported")
         with self._conn:
-            return self._conn.execute("DELETE FROM events WHERE origin='google'").rowcount
+            return self._conn.execute("DELETE FROM events WHERE origin=?", (origin,)).rowcount
+
+    def delete_all_google(self) -> int:
+        return self.delete_all_from("google")
 
     def get_state(self, key: str) -> str | None:
         row = self._conn.execute(

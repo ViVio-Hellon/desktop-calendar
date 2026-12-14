@@ -64,7 +64,7 @@ class DayPanel(tk.Frame):
         self.tree.bind("<Button-3>", self._popup)
         self.menu = tk.Menu(self, tearoff=0)
 
-    def show(self, d: date, holiday: str, rows: list[tuple[int, str, str, bool]]) -> None:
+    def show(self, d: date, holiday: str, rows: list[tuple[int, str, str, str | bool]]) -> None:
         self.heading.configure(text=panel_heading(d, holiday))
         self.tree.delete(*self.tree.get_children())
         if not rows:
@@ -75,9 +75,12 @@ class DayPanel(tk.Frame):
         self.list_frame.pack(fill="both", expand=True)
         self.scroll.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        self._google_ids = {rid for rid, _, _, google in rows if google}
-        for rid, time_text, title, google in rows:
-            shown = f"{GOOGLE_MARK}  {title}" if google else title
+        # 4番目: 取り込み元の印（"G"・"i"）。自分の予定は "" / False。True は Google
+        marks = {rid: GOOGLE_MARK if m is True else (m or "") for rid, _, _, m in rows}
+        self._google_ids = {rid for rid, m in marks.items() if m}  # 見るだけの行
+        for rid, time_text, title, _m in rows:
+            mark = marks[rid]
+            shown = f"{mark}  {title}" if mark else title
             self.tree.insert("", "end", iid=str(rid), values=(time_text, shown))
 
     def heading_text(self) -> str:

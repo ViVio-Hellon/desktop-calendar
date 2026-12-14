@@ -1,7 +1,7 @@
 """保存先とリソースのパス解決。
 
 基準フォルダ（base）: settings.json・logs・location.json を置く（固定）。
-データフォルダ（data）: calendar.db・backup・google_ical.bin を置く（設定で変更できる。既定は base）。
+データフォルダ（data）: calendar.db・backup・google_ical.bin・icloud_ical.bin を置く（設定で変更できる。既定は base）。
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ class AppPaths:
     db: Path
     settings: Path
     google_ical: Path
+    icloud_ical: Path
     backup_dir: Path
     log_dir: Path
     location: Path
@@ -35,6 +36,7 @@ class AppPaths:
         return cls(base=base, data=data, db=data / "calendar.db",
                    settings=base / "settings.json",
                    google_ical=data / "google_ical.bin",
+                   icloud_ical=data / "icloud_ical.bin",
                    backup_dir=data / "backup", log_dir=base / "logs",
                    location=base / LOCATION_FILE)
 

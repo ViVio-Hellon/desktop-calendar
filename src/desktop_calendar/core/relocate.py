@@ -1,4 +1,4 @@
-"""データフォルダ（calendar.db・backup・google_ical.bin）の移動。元の場所のファイルは消さない。"""
+"""データフォルダ（calendar.db・backup・google_ical.bin・icloud_ical.bin）の移動。元の場所のファイルは消さない。"""
 from __future__ import annotations
 
 import logging
@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from desktop_calendar.core.database import DatabaseError, connect
+from desktop_calendar.ical.sources import SOURCES, url_path
 from desktop_calendar.win.paths import AppPaths, same_dir, save_data_dir
 
 log = logging.getLogger(__name__)
@@ -84,8 +85,9 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
     """target へ移し、location.json を書いて新しい AppPaths を返す。接続は閉じない。
 
     copy=True: 今の予定を写す。replace_existing=True なら target の calendar.db を
-    backup\calendar_replaced_日時.db へ改名してから写す。target の google_ical.bin は
-    backup\google_ical_replaced_日時.bin へ改名してから置き換える（どちらも消さない）。
+    backup\calendar_replaced_日時.db へ改名してから写す。target の google_ical.bin・
+    icloud_ical.bin は backup\google_ical_replaced_日時.bin などへ改名してから置き換える
+    （どれも消さない）。
     copy=False: target の calendar.db をそのまま使う（開けるか確かめる）。URL が target に
     無ければ写し、バックアップは target に無いものだけ写す。
     失敗は RelocateFailed。改名したものを元へ戻し、作ったものを消す。location.json は変えない。
@@ -125,13 +127,16 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
 
     log.info("relocating data from %s to %s (copy=%s)", paths.data, new.data, copy)
     try:
+        # 取り込み元ごとの URL ファイル: (元, 先, 一時, 改名の頭)
+        urls = [(url_path(paths, src), url_path(new, src),
+                 new.data / (src.url_file + ".tmp"), Path(src.url_file).stem + "_replaced")
+                for src in SOURCES]
         if copy:
             tmp = new.data / "calendar.db.tmp"
-            url_tmp = new.data / "google_ical.bin.tmp"
-            for leftover in (tmp, url_tmp):
+            for leftover in [tmp] + [u[2] for u in urls]:
                 if leftover.exists():  # 誰かのファイルかもしれないので触らない
                     raise OSError(f"{leftover} already exists")
-            has_url = paths.google_ical.is_file()
+            urls = [u for u in urls if u[0].is_file()]
             if replace_existing and new.db.exists():
                 move_aside(new.db, "calendar_replaced", ".db")
             if new.db.exists():
@@ -145,22 +150,23 @@ def relocate(conn: sqlite3.Connection, paths: AppPaths, target: Path, *,
             if not _integrity_ok(tmp):
                 raise DatabaseError("integrity_check failed on the copy")
             copy_backups()
-            if has_url:
-                shutil.copy2(paths.google_ical, track(url_tmp))
+            for src, _dst, url_tmp, _stem in urls:
+                shutil.copy2(src, track(url_tmp))
             track(new.db)
             os.replace(tmp, new.db)
             created.remove(tmp)
-            if has_url:
-                if new.google_ical.exists():
-                    move_aside(new.google_ical, "google_ical_replaced", ".bin")
-                track(new.google_ical)
-                os.replace(url_tmp, new.google_ical)
+            for _src, dst, url_tmp, stem in urls:
+                if dst.exists():
+                    move_aside(dst, stem, ".bin")
+                track(dst)
+                os.replace(url_tmp, dst)
                 created.remove(url_tmp)
         else:
             connect(new.db).close()  # 壊れている・新しい版なら DatabaseError
             copy_backups()
-            if paths.google_ical.is_file() and not new.google_ical.exists():
-                shutil.copy2(paths.google_ical, track(new.google_ical))
+            for src, dst, _tmp, _stem in urls:
+                if src.is_file() and not dst.exists():
+                    shutil.copy2(src, track(dst))
         save_data_dir(paths.base, new.data)
     except (OSError, sqlite3.Error, DatabaseError) as exc:
         log.warning("relocation to %s failed: %s", new.data, exc)

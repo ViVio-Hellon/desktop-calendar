@@ -141,7 +141,7 @@ class AppTestBase(unittest.TestCase):
         self.change_asks += 1
         return self.change_answer
 
-    def _edit_url(self, master, registered_host):
+    def _edit_url(self, master, registered_host, source=None):
         self.url_asked.append(registered_host)
         return self.url_edits.pop(0) if self.url_edits else None
 
