@@ -113,5 +113,26 @@ class AppleTokyoTest(unittest.TestCase):
                          dt.datetime(2026, 12, 24, 16, 0))
 
 
+    def test_tokyo_ignores_a_wrong_vtimezone(self):
+        """配信元の VTIMEZONE が +10:00 と言っても、1952 年以降の Asia/Tokyo は +9:00。"""
+        from desktop_calendar.ical.parser import parse
+        text = (Path(__file__).parent / "data" / "ical" / "icloud_tokyo.ics").read_text(
+            encoding="utf-8").replace("TZOFFSETTO:+0900\nTZNAME:JST\nEND:STANDARD\nEND:VTIMEZONE",
+                                      "TZOFFSETTO:+1000\nTZNAME:JST\nEND:STANDARD\nEND:VTIMEZONE")
+        cal = parse(text)
+        jst = dt.timezone(dt.timedelta(hours=9))
+        self.assertEqual(to_local(cal.events[0].start, cal.timezones, jst),
+                         dt.datetime(2026, 12, 24, 16, 0))
+
+    def test_describe_has_no_titles(self):
+        from desktop_calendar.ical.tz import describe
+        jst = dt.timezone(dt.timedelta(hours=9))
+        lines = describe(self.cal.timezones, [e.start for e in self.cal.events], jst)
+        text = "\n".join(lines)
+        self.assertIn("zone Asia/Tokyo", text)
+        self.assertIn("20261224T160000 (Asia/Tokyo) -> 2026-12-24 16:00", text)
+        self.assertNotIn("産業医", text)
+
+
 if __name__ == "__main__":
     unittest.main()

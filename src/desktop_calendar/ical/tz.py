@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from .parser import Moment
 
 TOKYO = dt.timezone(dt.timedelta(hours=9))
+_FIXED_ZONES = {"Asia/Tokyo": TOKYO, "Japan": TOKYO, "Tokyo Standard Time": TOKYO}
 _DAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
 _BYDAY = re.compile(r"^([+-]?\d{1,2})(MO|TU|WE|TH|FR|SA|SU)$")
 
@@ -121,10 +122,36 @@ def to_local(
         aware = value.replace(tzinfo=dt.timezone.utc)
     elif m.tzid is None:
         return value
+    elif m.tzid in _FIXED_ZONES and value.year >= 1952:
+        # 日本は 1952 年以降ずっと +9:00。配信元の VTIMEZONE の書き方に左右されないよう固定で使う
+        aware = value.replace(tzinfo=_FIXED_ZONES[m.tzid])
     elif m.tzid in zones:
         aware = value.replace(tzinfo=dt.timezone(zones[m.tzid].utcoffset(value)))
-    elif m.tzid == "Asia/Tokyo":
-        aware = value.replace(tzinfo=TOKYO)
+    elif m.tzid in _FIXED_ZONES:
+        aware = value.replace(tzinfo=_FIXED_ZONES[m.tzid])
     else:
         return value
     return aware.astimezone(local_tz).replace(tzinfo=None)
+
+
+def describe(cal_zones: dict[str, VTimezone], moments: list[Moment],
+             local_tz: dt.tzinfo | None, limit: int = 5) -> list[str]:
+    """診断用（ログ）: 時差の定義と、時刻つきの予定の時刻がどう直されたか。予定名・URL は含めない。"""
+    lines = []
+    for tzid, zone in cal_zones.items():
+        obs = "; ".join(
+            f"{o.start:%Y%m%dT%H%M%S} {_fmt(o.offset_from)}->{_fmt(o.offset_to)}"
+            f"{' RRULE' if o.rrule else ''}{f' RDATE x{len(o.rdates)}' if o.rdates else ''}"
+            for o in zone.observances)
+        lines.append(f"zone {tzid}: {obs}")
+    for m in [m for m in moments if isinstance(m.value, dt.datetime)][:limit]:
+        kind = "UTC" if m.is_utc else (m.tzid or "floating")
+        lines.append(f"time {m.value:%Y%m%dT%H%M%S} ({kind}) -> "
+                     f"{to_local(m, cal_zones, local_tz):%Y-%m-%d %H:%M}")
+    return lines
+
+
+def _fmt(delta: dt.timedelta) -> str:
+    minutes = int(delta.total_seconds() // 60)
+    sign = "-" if minutes < 0 else "+"
+    return f"{sign}{abs(minutes) // 60:02d}{abs(minutes) % 60:02d}"

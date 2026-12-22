@@ -15,6 +15,7 @@ from desktop_calendar.core.backup import create_fetch_backup
 from desktop_calendar.core.repository import EventRepository
 from desktop_calendar.ical import fetch as fetch_mod
 from desktop_calendar.ical.expand import to_imported, window
+from desktop_calendar.ical.tz import describe
 from desktop_calendar.ical.parser import parse
 from desktop_calendar.ical.planner import ImportPlan, plan
 from desktop_calendar.ical.sources import GOOGLE, Source, url_path
@@ -56,6 +57,8 @@ class IcalService:
         fetch = self._fetch or fetch_mod.fetch_text
         text = fetch(url)
         cal = parse(text)
+        for line in describe(cal.timezones, [e.start for e in cal.events], self._local_tz):
+            log.info("ical tz (%s): %s", source.key, line)
         win = window(self._today())
         # None: 各回の時点ごとに PC の時差（夏時間の切り替えも OS の規則で）を使う
         expanded = to_imported(cal, win, self._local_tz)
