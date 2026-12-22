@@ -167,16 +167,39 @@ def _build_event(props: list[_Prop]) -> VEvent:
     )
 
 
+_LOCAL_STAMP = re.compile(r"^(\d{8})T(\d\d)(\d\d)(\d\d)$")
+
+
+def _wall_time(text: str) -> dt.datetime:
+    """VTIMEZONE の切り替え時刻。「25:00」（翌日 1:00）のような 24 時以降も読む。"""
+    text = text.strip()
+    m = _LOCAL_STAMP.match(text)
+    if m:
+        day, h, mi, sec = m.groups()
+        try:
+            base = dt.datetime.strptime(day, "%Y%m%d")
+        except ValueError:
+            raise _Broken(text) from None
+        if int(mi) > 59 or int(sec) > 60:
+            raise _Broken(text)
+        return base + dt.timedelta(hours=int(h), minutes=int(mi), seconds=min(int(sec), 59))
+    try:
+        return dt.datetime.combine(dt.datetime.strptime(text, "%Y%m%d").date(), dt.time())
+    except ValueError:
+        raise _Broken(text) from None
+
+
 def _build_observance(props: list[_Prop]) -> Observance:
     first = {p.name: p for p in reversed(props)}
-    start = _moment(first["DTSTART"]).value
-    if not isinstance(start, dt.datetime):
-        start = dt.datetime.combine(start, dt.time())
+    start = _wall_time(first["DTSTART"].value)
+    rdates = [_wall_time(v) for p in props if p.name == "RDATE"
+              for v in p.value.split(",") if v.strip()]
     return Observance(
         start=start,
         offset_from=_offset(first["TZOFFSETFROM"].value),
         offset_to=_offset(first["TZOFFSETTO"].value),
         rrule=first["RRULE"].value.strip() if "RRULE" in first else None,
+        rdates=rdates,
     )
 
 
@@ -216,10 +239,10 @@ def parse(text: str) -> Calendar:
                 try:
                     tz.observances.append(_build_observance(props))
                 except (_Broken, KeyError):
-                    pass
+                    tz.broken = True  # 一部だけで時差を決めると時刻がずれるので、この時差は使わない
             elif name == "VTIMEZONE" and tz is not None:
                 tzid = next((p.value.strip() for p in props if p.name == "TZID"), "")
-                if tzid:
+                if tzid and not tz.broken:
                     tz.tzid = tzid
                     cal.timezones[tzid] = tz
                 tz = None

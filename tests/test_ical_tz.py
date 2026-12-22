@@ -78,5 +78,40 @@ class TzTest(unittest.TestCase):
         self.assertIsNone(to_local(m, self.zones, JST).tzinfo)
 
 
+
+
+class AppleTokyoTest(unittest.TestCase):
+    """iCloud の Asia/Tokyo（1948〜51年の夏時間を RDATE・25:00 で書く）で時刻がずれない。"""
+
+    def setUp(self):
+        from desktop_calendar.ical.parser import parse
+        text = (Path(__file__).parent / "data" / "ical" / "icloud_tokyo.ics").read_text(
+            encoding="utf-8")
+        self.cal = parse(text)
+
+    def test_event_stays_at_16(self):
+        e = self.cal.events[0]
+        jst = dt.timezone(dt.timedelta(hours=9))
+        self.assertEqual(to_local(e.start, self.cal.timezones, jst),
+                         dt.datetime(2026, 12, 24, 16, 0))
+
+    def test_rdate_and_25_oclock_are_read(self):
+        zone = self.cal.timezones["Asia/Tokyo"]
+        self.assertEqual(len(zone.observances), 3)
+        self.assertEqual(zone.utcoffset(dt.datetime(1950, 6, 1)), dt.timedelta(hours=10))
+        self.assertEqual(zone.utcoffset(dt.datetime(1950, 9, 10, 2)), dt.timedelta(hours=9))
+        self.assertEqual(zone.utcoffset(dt.datetime(2026, 12, 24, 16)), dt.timedelta(hours=9))
+
+    def test_unreadable_observance_drops_the_whole_zone(self):
+        from desktop_calendar.ical.parser import parse
+        text = (Path(__file__).parent / "data" / "ical" / "icloud_tokyo.ics").read_text(
+            encoding="utf-8").replace("DTSTART:19480911T250000", "DTSTART:1948XX11T250000")
+        cal = parse(text)
+        self.assertNotIn("Asia/Tokyo", cal.timezones)  # 一部だけの時差は使わない
+        jst = dt.timezone(dt.timedelta(hours=9))
+        self.assertEqual(to_local(cal.events[0].start, cal.timezones, jst),
+                         dt.datetime(2026, 12, 24, 16, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

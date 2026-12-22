@@ -24,11 +24,16 @@ class Observance:
     offset_from: dt.timedelta
     offset_to: dt.timedelta
     rrule: str | None = None
+    rdates: list[dt.datetime] = field(default_factory=list)
 
     def onsets(self, year: int) -> list[dt.datetime]:
-        """その年に始まる切り替え時点（start 以降のみ）。"""
+        """その年に始まる切り替え時点（start 以降のみ。RDATE も含む）。"""
+        extra = [d for d in self.rdates if d.year == year]
         if self.rrule is None:
-            return [self.start] if self.start.year == year else []
+            return ([self.start] if self.start.year == year else []) + extra
+        return self._rule_onsets(year) + extra
+
+    def _rule_onsets(self, year: int) -> list[dt.datetime]:
         rule = dict(p.split("=", 1) for p in self.rrule.split(";") if "=" in p)
         if rule.get("FREQ") != "YEARLY":
             return []
@@ -50,11 +55,12 @@ class Observance:
 
     def last_onset(self, local: dt.datetime) -> dt.datetime | None:
         """local 以前で最後の切り替え時点。"""
-        if self.start > local:
+        first = min([self.start, *self.rdates])
+        if first > local:
             return None
         if self.rrule is None:
-            return self.start
-        for year in range(local.year, self.start.year - 1, -1):
+            return max(d for d in [self.start, *self.rdates] if d <= local)
+        for year in range(local.year, first.year - 1, -1):
             past = [o for o in self.onsets(year) if o <= local]
             if past:
                 return max(past)
@@ -87,6 +93,7 @@ def _nth_weekday(year: int, month: int, byday: str) -> int | None:
 class VTimezone:
     tzid: str
     observances: list[Observance] = field(default_factory=list)
+    broken: bool = False  # 読めない STANDARD/DAYLIGHT があった
 
     def utcoffset(self, local: dt.datetime) -> dt.timedelta:
         """壁時計時刻 local で有効な時差（最後に始まった STANDARD/DAYLIGHT の TZOFFSETTO）。"""
